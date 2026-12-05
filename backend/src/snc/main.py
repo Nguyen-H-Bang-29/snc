@@ -31,9 +31,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="SNC API",
-        version="0.3.0",
+        version="0.4.1",
         lifespan=lifespan,
-        debug=cfg.debug,
+        # Never Starlette's debug mode, even when cfg.debug: it replaces our 500 problem+json
+        # with an HTML traceback page, which breaks the contract the SPA parses. Tracebacks
+        # still reach the server log.
+        debug=False,
         # Docs only in debug; the contract lives in docs/openapi.yaml.
         openapi_url=f"{API_PREFIX}/openapi.json" if cfg.debug else None,
         docs_url=f"{API_PREFIX}/docs" if cfg.debug else None,

@@ -6,7 +6,8 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from snc.mail.contract import EmailSender
+from snc.errors import EMAIL_RETRY_AFTER_SECONDS, ApiError
+from snc.mail.contract import EmailDeliveryError, EmailSender
 from snc.mail.smtp import SmtpConfig, SmtpEmailSender
 from snc.settings import Settings
 
@@ -29,3 +30,18 @@ def get_email_sender(request: Request) -> EmailSender:
 
 
 Mailer = Annotated[EmailSender, Depends(get_email_sender)]
+
+
+def delivery_problem(exc: EmailDeliveryError) -> ApiError | None:
+    """SPEC §4 OTP delivery rule: a transient relay failure becomes 503 ``email_unavailable``
+    (the caller must not keep the OTP row, so the send budget is not consumed); a permanent
+    rejection returns ``None`` and the caller answers 204 as usual, so it cannot reveal
+    whether an address has an account."""
+    if exc.permanent:
+        return None
+    return ApiError(
+        503,
+        "email_unavailable",
+        "Email delivery is temporarily unavailable.",
+        headers={"Retry-After": str(EMAIL_RETRY_AFTER_SECONDS)},
+    )

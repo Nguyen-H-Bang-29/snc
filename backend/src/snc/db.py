@@ -39,4 +39,7 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
-DbSession = Annotated[AsyncSession, Depends(get_session)]
+# scope="function": FastAPI otherwise runs yield-dependency teardown (our COMMIT) *after* the
+# response is sent, so a failed commit would reach the client as 2xx for a lost write.
+# https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]

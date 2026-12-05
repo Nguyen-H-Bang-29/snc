@@ -7,12 +7,14 @@ from uuid import UUID
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse, Response
 
-from snc.auth import CurrentUser, RootUser
+from snc import tree
+from snc.auth import CurrentUser
 from snc.db import DbSession
-from snc.routers._common import not_implemented
-from snc.schemas.common import EmptyBody, UserRef
+from snc.routers._common import AppSettings, not_implemented
+from snc.schemas.common import UserRef
 from snc.schemas.identity import (
     Invite,
+    InviteCreate,
     InviteCreated,
     InvitePublic,
     LoginResult,
@@ -96,8 +98,23 @@ async def list_invites(me: CurrentUser, db: DbSession) -> list[Invite]:
 
 
 @router.post("/invites", tags=["invites"], operation_id="createInvite", status_code=201)
-async def create_invite(body: EmptyBody, me: CurrentUser, db: DbSession) -> InviteCreated:
-    not_implemented()
+async def create_invite(
+    body: InviteCreate, me: CurrentUser, db: DbSession, settings: AppSettings
+) -> InviteCreated:
+    invite, token = await tree.create_invite(db, me, body.placement)
+    return InviteCreated(
+        invite=Invite(
+            id=invite.id,
+            status="pending",
+            placement=invite.placement,
+            created_at=invite.created_at,
+            expires_at=invite.expires_at,
+            redeemed_by=None,
+            redeemed_at=None,
+        ),
+        token=token,
+        url=f"{settings.public_base_url.rstrip('/')}/i/{token}",
+    )
 
 
 @router.delete(
@@ -116,20 +133,15 @@ async def lookup_invite(token: str, db: DbSession) -> InvitePublic:
     not_implemented()
 
 
-# ---------------------------------------------------------------- tree (root only)
+# ---------------------------------------------------------------- tree
 @router.get("/tree", tags=["tree"], operation_id="getTree")
-async def get_tree(root: RootUser, db: DbSession) -> list[TreeNode]:
-    not_implemented()
+async def get_tree(me: CurrentUser, db: DbSession) -> list[TreeNode]:
+    return [TreeNode.from_view(n) for n in await tree.tree_nodes(db, me)]
 
 
-@router.patch("/users/{id}", tags=["tree"], operation_id="updateUserByRoot")
-async def update_user_by_root(
-    id: UUID,
-    body: UserPatch,
-    root: RootUser,
-    db: DbSession,
-) -> TreeNode:
-    not_implemented()
+@router.patch("/users/{id}", tags=["tree"], operation_id="updateUser")
+async def update_user(id: UUID, body: UserPatch, me: CurrentUser, db: DbSession) -> TreeNode:
+    return TreeNode.from_view(await tree.set_can_invite(db, me, id, can_invite=body.can_invite))
 
 
 @router.post(
@@ -139,8 +151,8 @@ async def update_user_by_root(
     status_code=204,
     response_class=Response,
 )
-async def cut_user(id: UUID, root: RootUser, db: DbSession) -> None:
-    not_implemented()
+async def cut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
+    await tree.cut(db, me, id)
 
 
 @router.post(
@@ -150,8 +162,8 @@ async def cut_user(id: UUID, root: RootUser, db: DbSession) -> None:
     status_code=204,
     response_class=Response,
 )
-async def uncut_user(id: UUID, root: RootUser, db: DbSession) -> None:
-    not_implemented()
+async def uncut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
+    await tree.uncut(db, me, id)
 
 
 # ---------------------------------------------------------------- users directory
