@@ -1,0 +1,174 @@
+# SNC — Master Spec
+
+Status: **draft v0.2** (requirements round, 2026-12-05). This file and `docs/openapi.yaml` (next) are the
+contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
+
+## 1. Product
+
+Private, mobile-browser-first web app for a circle of ~40 people. Two features at launch:
+
+1. **Gatherings** — schedule events (badminton first, generic by design), RSVP in one tap.
+2. **Bills** — split a cost, each debtor pays the creditor directly via VietQR, track payment status with history.
+
+Design principle: every primary action is ≤ 2 taps from home. Home shows *upcoming events* and
+*you owe / you're owed*.
+
+### Decisions (locked)
+
+| Topic | Decision |
+|---|---|
+| Hosting rights | Any active member can host events and create bills. |
+| Guests | No guest accounts. Guests are "+N" on a member's RSVP; that member owns their share. |
+| Cutting | Cutting a member cuts their **whole branch**. Reversible (uncut restores the branch). |
+| Invites | Any active member may invite; root can toggle `can_invite` per member. No quotas. |
+| Event cost | Events carry no money. Costs are always a bill, optionally spawned from an event. |
+| Settlement | One transfer per (bill, debtor) → creditor. **No netting** across bills. |
+| Payment status | `unpaid` / `paid`; **either** debtor or creditor may set it. Every change is logged. |
+| Locale | Vietnamese UI only, VND only, display tz `Asia/Ho_Chi_Minh`. Code/identifiers in English. |
+| Notifications | None in v1. Share links/text into existing Zalo/Messenger groups. |
+| Hosting | One VPS, Docker Compose: Caddy + API + Postgres. Same origin for SPA and API. |
+
+## 2. Actors
+
+- **Root** — owner, top of the invite tree, can cut/uncut and toggle invite rights.
+- **Member** — joined via invite; active iff no ancestor (inclusive) is revoked.
+- **Cut member** — cannot log in; still appears by name in history; their bill shares stay open.
+
+## 3. User stories
+
+### A. Identity & invite tree
+- **A1** Member creates an invite link (single-use, expires 7 d) and shares it. *2 taps.*
+- **A2** Invitee opens link → Google or email OTP → confirm display name → home. *~3 actions.*
+- **A3** Returning user signs in with Google or OTP; session lasts 30 d sliding.
+- **A4** Root views the tree; cuts/uncuts a node (affects its whole subtree). *2 taps + confirm.*
+- **A5** Member sees whom they invited.
+- **A6** Root toggles a member's `can_invite`.
+- **A7** Member sets bank (from NAPAS BIN list) + account number + account name once, to receive VietQR.
+
+### B. Gatherings
+- **B1** Host creates an event: title, activity (free text, default "Cầu lông"), start/end, location,
+  optional capacity, optional RSVP cutoff, notes. *1 form.*
+- **B2** "Repeat" duplicates an event shifted +7 days, RSVPs empty. *1 tap.*
+- **B3** Member taps **Join** / **Leave**. *1 tap.* Join is the only RSVP action: no maybe/decline, no confirm dialog.
+- **B4** If your units (1 + guests) don't fit the remaining capacity, Join puts you on the waitlist.
+  Any leave (or capacity increase) promotes waitlisted entries in join order, **skipping entries that
+  don't fit** (first-fit), so one large group never blocks smaller ones.
+- **B5** Member sets +N guests with a stepper. *1 tap per guest.*
+- **B6** Leaving after the RSVP cutoff is allowed but flagged `late_leave` (visible to host).
+- **B7** Share button produces text with link, time, place, roster, open spots.
+- **B8** Download `.ics` for an event.
+- **B9** Host edits or cancels an event; cancelled events stay visible, marked.
+- **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests.
+
+### C. Bills
+- **C1** Creator makes a bill: title, total (VND), creditor (default: me), participants, split
+  (`equal` by units | `exact` amounts), optional link to an event. Standalone bills are first-class.
+- **C2** Debtor opens the bill → sees own amount + VietQR → pays in banking app → taps **Đã trả**. *2 taps.*
+- **C3** Creditor can mark any share paid/unpaid too (cash, or correcting a mistake).
+- **C4** Bill page shows per-share status and a full history timeline (who did what, when).
+- **C5** Home: total *you owe* and *you're owed*, listing open shares.
+- **C6** Creditor taps **Nhắc** → share text listing unpaid people and amounts.
+- **C7** Creator/creditor can edit a bill only while **no share is paid**; otherwise void and recreate.
+  Voiding is logged and keeps the bill readable.
+- **C8** Bills list with filters: open / settled / all; mine / all.
+
+## 4. Domain rules & invariants
+
+**Tree.** `users.path` is a Postgres `ltree` of ancestor ids (root = `u1`, child = `u1.u7`).
+`active(u) ⇔ ¬∃a: a.path @> u.path ∧ a.revoked_at IS NOT NULL`. Cut = set `revoked_at` on one node
+and delete sessions of its subtree (`path <@ node.path`). Subtree queries use a GiST index on `path`.
+Root cannot be cut.
+
+**Sessions.** Opaque random token in an `HttpOnly; Secure; SameSite=Lax` cookie; DB stores SHA-256 of it.
+Every authenticated request checks `active(user)` — revocation is immediate. No JWTs.
+
+**OTP.** 6 digits, stored hashed, 10 min TTL, max 5 attempts, ≤ 5 sends/email/hour and per-IP limit.
+OTP and Google login only succeed for an existing active user **or** with a valid invite token.
+Google: require `email_verified = true`; bind `google_sub` on first login.
+
+**Money.** Integer VND (`bigint`), never floats. Units: member share = 1 + guests (event-derived) or 1.
+`equal` split uses the **largest-remainder method** at 1,000 ₫ granularity: floor each share to
+1,000 ₫, then distribute the remaining 1,000 ₫ chunks to the largest fractional remainders
+(ties → earliest participant); any sub-1,000 ₫ residue is absorbed by the creditor. Invariant:
+`Σ shares + creditor_residue = total`. `exact` split must sum to total exactly (400 otherwise).
+The creditor is a participant only if selected (selected by default; in event prefill iff they
+went). If selected, their units count in the split and their share is recorded `paid` from creation;
+if not, the total is split among the other participants only.
+
+**RSVP.** One row per (event, user); Join/Leave are the only actions. Leave sets `status = left`,
+`left_at`, and `late_leave` if after the cutoff; the row is kept so the host sees late leaves.
+Re-joining is a fresh join: `joined_at` resets (back of the waitlist queue), `guests = 0`,
+`left_at`/`late_leave` cleared. Raising guests while `going` is rejected (409) if the extra units
+don't fit; capacity `null` = unlimited.
+
+**Payment status.** Per share: `unpaid | paid`, with `status_set_by`, `status_set_at`.
+Allowed actors: the debtor and the creditor. Bill is *settled* when all shares are `paid`.
+
+**History.** Append-only `bill_log` (actor, kind, share, payload JSON, timestamp) for:
+`created, edited, voided, share_paid, share_unpaid`. Never updated or deleted.
+
+**VietQR.** Server generates the EMVCo MPM payload (EMVCo QRCPS-MPM v1.1; NAPAS VietQR profile):
+tag 38 with GUID `A000000727`, BIN + account, service `QRIBFTTA`; currency 704; amount; country VN;
+62.08 purpose = ASCII memo `SNC B<bill_no> <name-ascii>` (≤ 25 chars); tag 63 CRC-16/CCITT-FALSE.
+Frontend renders the payload string as a QR. Bank list is a static JSON snapshot in the repo.
+
+**Time.** Store `timestamptz` (UTC). Display `Asia/Ho_Chi_Minh`.
+
+## 5. Data model (Postgres 16, extensions: `ltree`, `citext`)
+
+```
+users(id uuid pk, display_name text, email citext unique, google_sub text unique null,
+      inviter_id uuid fk null, path ltree unique, can_invite bool default true,
+      revoked_at timestamptz null, bank_bin text null, bank_account_no text null,
+      bank_account_name text null, created_at)
+invites(id uuid pk, token_hash bytea unique, inviter_id fk, expires_at, redeemed_by fk null,
+        redeemed_at null, revoked_at null, created_at)
+sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at)
+email_otps(id pk, email citext, code_hash bytea, expires_at, attempts int, consumed_at null, created_at)
+events(id uuid pk, host_id fk, title, activity, starts_at, ends_at null, location, capacity int null,
+       rsvp_cutoff null, notes, cancelled_at null, created_at, updated_at)
+rsvps(event_id fk, user_id fk, guests int ≥0, status going|waitlist|left, joined_at,
+      late_leave bool default false, left_at null, pk(event_id,user_id))
+bills(id uuid pk, no serial unique, title, event_id fk null, creditor_id fk, created_by fk,
+      total_vnd bigint >0, split equal|exact, creditor_residue_vnd bigint, voided_at null, created_at)
+bill_shares(bill_id fk, debtor_id fk, units int ≥1, amount_vnd bigint ≥0, status unpaid|paid,
+            status_set_by fk null, status_set_at null, pk(bill_id,debtor_id))
+bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload jsonb, at)
+```
+
+## 6. API outline (JSON, prefix `/api`) — to be formalised in `docs/openapi.yaml`
+
+| Method & path | Purpose |
+|---|---|
+| `POST /auth/otp/request` · `POST /auth/otp/verify` | Email OTP (verify accepts optional `invite_token`) |
+| `GET /auth/google/start?invite=` · `GET /auth/google/callback` | Google OIDC |
+| `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
+| `GET /invites/{token}` | Public: inviter name, validity |
+| `POST /invites` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
+| `GET /tree` · `POST /users/{id}/cut` · `POST /users/{id}/uncut` · `PATCH /users/{id}` | Root only |
+| `GET /events?scope=upcoming\|past` · `POST /events` · `GET/PATCH /events/{id}` | Events |
+| `POST /events/{id}/cancel` · `POST /events/{id}/repeat` · `GET /events/{id}.ics` | Event actions |
+| `PUT /events/{id}/rsvp` `{guests}` · `DELETE /events/{id}/rsvp` | Join/update/leave |
+| `GET /bills?status=&mine=` · `POST /bills` · `GET/PATCH /bills/{id}` · `POST /bills/{id}/void` | Bills |
+| `POST /bills/preview` | Compute split without saving (form live preview; no bill exists yet) |
+| `PUT /bills/{id}/shares/{debtor_id}/status` `{status}` | Mark paid/unpaid |
+| `GET /bills/{id}/shares/{debtor_id}/vietqr` | EMVCo payload string |
+| `GET /balances` | Home: owe / owed |
+| `GET /banks` | NAPAS BIN list |
+
+Errors: RFC 9457 `application/problem+json`. Mutations require `Content-Type: application/json`
+(+ SameSite=Lax cookie) as CSRF defence; no CORS (same origin).
+
+## 7. Stack & layout
+
+- `backend/` — Python 3.12, uv, FastAPI, SQLAlchemy 2 (async, psycopg 3), Alembic, Pydantic v2,
+  Authlib (OIDC), pytest + testcontainers-postgres. ruff + pyright strict.
+- `frontend/` — SvelteKit + TypeScript, `adapter-static` SPA, PWA manifest, types generated from
+  `docs/openapi.yaml` via `openapi-typescript`. Vitest + Playwright.
+- `deploy/` — Docker Compose (caddy, api, postgres), Caddyfile, backup cron (`pg_dump`).
+- Worktrees: `~/projects/snc-backend` (branch `backend`), `~/projects/snc-frontend` (branch `frontend`).
+
+## 8. Out of scope (v1)
+
+Netting, bank-webhook reconciliation, push/email notifications (besides OTP), recurring series,
+multi-currency, i18n, guest accounts, invite quotas.
