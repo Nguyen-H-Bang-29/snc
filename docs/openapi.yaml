@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.3.0
+  version: 0.4.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -28,7 +28,7 @@ tags:
   - { name: auth, description: "Email OTP and Google OIDC sign-in, sessions." }
   - { name: me, description: "Own profile and receiving bank account." }
   - { name: invites, description: "Single-use invite links." }
-  - { name: tree, description: "Invite-tree administration (root only)." }
+  - { name: tree, description: "Invite tree: any member reads it; members manage their strict subtree (SPEC §4)." }
   - { name: users, description: "Member directory." }
   - { name: events, description: "Gatherings and RSVPs." }
   - { name: bills, description: "Bills, shares, payment status, balances." }
@@ -180,11 +180,12 @@ paths:
       tags: [invites]
       operationId: createInvite
       summary: Create a single-use invite link (expires in 7 days)
+      description: 'placement = peer puts the invitee under the caller''s parent; root gets 422 for peer.'
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, additionalProperties: false }
+            schema: { $ref: '#/components/schemas/InviteCreate' }
       responses:
         '201':
           description: Created. The token appears only in this response (stored hashed).
@@ -194,6 +195,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
   /invites/{id}:
     delete:
       tags: [invites]
@@ -226,27 +228,26 @@ paths:
               schema: { $ref: '#/components/schemas/InvitePublic' }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  # ---------------------------------------------------------------- tree (root only)
+  # ---------------------------------------------------------------- tree
   /tree:
     get:
       tags: [tree]
       operationId: getTree
-      summary: Whole invite tree as a flat list in path (DFS) order. Root only.
+      summary: Whole invite tree as a flat list in path (DFS) order. Any active member.
       responses:
         '200':
-          description: Tree nodes.
+          description: Tree nodes, with can_manage computed for the caller.
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/TreeNode' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
   /users/{id}:
     patch:
       tags: [tree]
-      operationId: updateUserByRoot
-      summary: Toggle can_invite. Root only.
+      operationId: updateUser
+      summary: Toggle can_invite on a node the caller manages (SPEC §4).
       parameters:
         - $ref: '#/components/parameters/Id'
       requestBody:
@@ -269,7 +270,7 @@ paths:
     post:
       tags: [tree]
       operationId: cutUser
-      summary: Cut a node (its whole subtree loses access immediately). Root only. Idempotent.
+      summary: Cut a node the caller manages (its whole subtree loses access immediately). Idempotent.
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -282,7 +283,7 @@ paths:
     post:
       tags: [tree]
       operationId: uncutUser
-      summary: Clear this node's revocation. Descendants regain access unless another ancestor is cut. Root only. Idempotent.
+      summary: Clear the revocation of a node the caller manages. Descendants regain access unless another ancestor is cut. Idempotent.
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -910,15 +911,29 @@ components:
             - type: 'null'
     TreeNode:
       type: object
-      required: [id, display_name, email, inviter_id, depth, can_invite, revoked_at, active, created_at]
+      required: [id, display_name, email, parent_id, invited_by, depth, can_invite, can_manage, revoked_at,
+                 active, created_at]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         display_name: { type: string }
-        email: { type: string, format: email }
-        inviter_id:
+        email:
+          description: Returned only to root; null for other callers.
+          oneOf:
+            - { type: string, format: email }
+            - type: 'null'
+        parent_id:
+          description: Tree parent; null for root.
           oneOf:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
+        invited_by:
+          description: Who created the invite. Differs from the parent for peer invites; null for root.
+          oneOf:
+            - $ref: '#/components/schemas/UserRef'
+            - type: 'null'
+        can_manage:
+          type: boolean
+          description: Caller is a strict ancestor of this node (SPEC §4 manage rule).
         depth: { type: integer, minimum: 0, description: 0 = root. }
         can_invite: { type: boolean }
         revoked_at:
@@ -936,6 +951,17 @@ components:
         can_invite: { type: boolean }
 
     # ------------------------------------------------------------ invites
+    InvitePlacement:
+      type: string
+      enum: [child, peer]
+      description: child = under the inviter; peer = under the inviter's parent (SPEC §4).
+    InviteCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        placement:
+          allOf: [{ $ref: '#/components/schemas/InvitePlacement' }]
+          default: child
     InvitePublic:
       type: object
       required: [inviter, expires_at]
@@ -944,10 +970,11 @@ components:
         expires_at: { $ref: '#/components/schemas/Timestamp' }
     Invite:
       type: object
-      required: [id, status, created_at, expires_at, redeemed_by, redeemed_at]
+      required: [id, status, placement, created_at, expires_at, redeemed_by, redeemed_at]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         status: { type: string, enum: [pending, redeemed, expired, revoked] }
+        placement: { $ref: '#/components/schemas/InvitePlacement' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         expires_at: { $ref: '#/components/schemas/Timestamp' }
         redeemed_by:

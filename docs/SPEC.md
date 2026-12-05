@@ -1,7 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.3** (requirements round, 2026-12-05). This file and `docs/openapi.yaml` are the
-contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
+Status: **draft v0.4** (2026-12-05: tree visible to all members, subtree management, peer invites).
+This file and `docs/openapi.yaml` are the contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
 
 ## 1. Product
 
@@ -19,8 +19,9 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 |---|---|
 | Hosting rights | Any active member can host events and create bills. |
 | Guests | No guest accounts. Guests are "+N" on a member's RSVP; that member owns their share. |
-| Cutting | Cutting a member cuts their **whole branch**. Reversible (uncut restores the branch). |
-| Invites | Any active member may invite; root can toggle `can_invite` per member. No quotas. |
+| Tree visibility | Every active member sees the whole tree (names; emails are root-only). |
+| Cutting | Any active member may cut/uncut nodes in their **strict subtree** (root: everyone else). Cutting a member cuts their **whole branch**. Reversible (uncut restores the branch). |
+| Invites | Any active member with `can_invite` may invite, placing the invitee as **child** (under me, default) or **peer** (under my parent; not for root). `can_invite` is toggled by any ancestor. No quotas. |
 | Event cost | Events carry no money. Costs are always a bill, optionally spawned from an event. |
 | Settlement | One transfer per (bill, debtor) → creditor. **No netting** across bills. |
 | Payment status | `unpaid` / `paid`; **either** debtor or creditor may set it. Every change is logged. |
@@ -30,19 +31,21 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 
 ## 2. Actors
 
-- **Root** — owner, top of the invite tree, can cut/uncut and toggle invite rights.
-- **Member** — joined via invite; active iff no ancestor (inclusive) is revoked.
+- **Root** — owner, top of the invite tree; manages every other node.
+- **Member** — joined via invite; active iff no ancestor (inclusive) is revoked; manages their strict subtree
+  (cut/uncut, `can_invite`).
 - **Cut member** — cannot log in; still appears by name in history; their bill shares stay open.
 
 ## 3. User stories
 
 ### A. Identity & invite tree
-- **A1** Member creates an invite link (single-use, expires 7 d) and shares it. *2 taps.*
+- **A1** Member creates an invite link (single-use, expires 7 d), placing the invitee as child (default) or
+  peer, and shares it. *2 taps.*
 - **A2** Invitee opens link → Google or email OTP → confirm display name → home. *~3 actions.*
 - **A3** Returning user signs in with Google or OTP; session lasts 30 d sliding.
-- **A4** Root views the tree; cuts/uncuts a node (affects its whole subtree). *2 taps + confirm.*
-- **A5** Member sees whom they invited.
-- **A6** Root toggles a member's `can_invite`.
+- **A4** Any member views the tree; cuts/uncuts a node they manage (affects its whole subtree). *2 taps + confirm.*
+- **A5** Member sees whom they invited, including peers placed under their parent.
+- **A6** Member toggles `can_invite` for a node they manage.
 - **A7** Member sets bank (from NAPAS BIN list) + account number + account name once, to receive VietQR.
 
 ### B. Gatherings
@@ -78,6 +81,15 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 `active(u) ⇔ ¬∃a: a.path @> u.path ∧ a.revoked_at IS NOT NULL`. Cut = set `revoked_at` on one node
 and delete sessions of its subtree (`path <@ node.path`). Subtree queries use a GiST index on `path`.
 Root cannot be cut.
+
+**Manage rule.** `manages(c, t) ⇔ active(c) ∧ c.path @> t.path ∧ c ≠ t` (strict ancestor; root manages
+everyone else). Required for cut, uncut and `can_invite` changes. Nobody manages themselves, an ancestor or a
+peer. Any member may read the tree; `email` is returned only to root.
+
+**Placement.** An invite carries `placement = child | peer`. On redemption the invitee's `parent_id` is the
+inviter (`child`) or the inviter's parent (`peer`); `invited_by` is always the inviter. A peer is therefore
+managed by the shared parent, not by whoever invited them. Root cannot create `peer` invites (422). Paths never
+change after creation. An invite is redeemable only while its inviter is active.
 
 **Sessions.** Opaque random token in cookie `__Host-snc_session` (`HttpOnly; Secure; SameSite=Lax; Path=/`); DB stores SHA-256 of it.
 Every authenticated request checks `active(user)` — revocation is immediate. No JWTs.
@@ -118,11 +130,11 @@ Frontend renders the payload string as a QR. Bank list is a static JSON snapshot
 
 ```
 users(id uuid pk, display_name text, email citext unique, google_sub text unique null,
-      inviter_id uuid fk null, path ltree unique, can_invite bool default true,
+      parent_id uuid fk null, invited_by uuid fk null, path ltree unique, can_invite bool default true,
       revoked_at timestamptz null, bank_bin text null, bank_account_no text null,
       bank_account_name text null, created_at)
-invites(id uuid pk, token_hash bytea unique, inviter_id fk, expires_at, redeemed_by fk null,
-        redeemed_at null, revoked_at null, created_at)
+invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer default child, expires_at,
+        redeemed_by fk null, redeemed_at null, revoked_at null, created_at)
 sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at)
 email_otps(id pk, email citext, code_hash bytea, expires_at, attempts int, consumed_at null, created_at)
 events(id uuid pk, host_id fk, title, activity, starts_at, ends_at null, location, capacity int null,
@@ -144,8 +156,8 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `GET /auth/google/start?invite=` · `GET /auth/google/callback` | Google OIDC |
 | `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
 | `GET /invites/lookup/{token}` | Public: inviter name, validity |
-| `POST /invites` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
-| `GET /tree` · `POST /users/{id}/cut` · `POST /users/{id}/uncut` · `PATCH /users/{id}` | Root only |
+| `POST /invites` `{placement}` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
+| `GET /tree` · `POST /users/{id}/cut` · `POST /users/{id}/uncut` · `PATCH /users/{id}` | Tree: any member. Mutations: manage rule (§4) |
 | `GET /users` | Active members (creditor / participant pickers) |
 | `GET /events?scope=upcoming\|past` · `POST /events` · `GET/PATCH /events/{id}` | Events |
 | `POST /events/{id}/cancel` · `POST /events/{id}/repeat` · `GET /events/{id}/ics` | Event actions |
