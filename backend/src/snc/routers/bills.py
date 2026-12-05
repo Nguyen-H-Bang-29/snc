@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -17,9 +16,9 @@ from snc.schemas.bills import (
     BillDraft,
     BillSummary,
     BillVoid,
+    SharePayment,
     ShareStatusPut,
     SplitPreview,
-    VietQr,
 )
 from snc.schemas.common import Page
 
@@ -30,8 +29,7 @@ router = APIRouter()
 async def list_bills(
     me: CurrentUser,
     db: DbSession,
-    status: Literal["open", "settled", "all"] = "open",
-    mine: bool = True,
+    include_settled: bool = False,
     cursor: Cursor = None,
     limit: Limit = 20,
 ) -> Page[BillSummary]:
@@ -85,13 +83,15 @@ async def set_share_status(
     not_implemented()
 
 
-@router.get("/bills/{id}/shares/{debtor_id}/vietqr", tags=["bills"], operation_id="getShareVietQr")
-async def get_share_vietqr(
+@router.get(
+    "/bills/{id}/shares/{debtor_id}/payment", tags=["bills"], operation_id="getSharePayment"
+)
+async def get_share_payment(
     id: UUID,
     debtor_id: UUID,
     me: CurrentUser,
     db: DbSession,
-) -> VietQr:
+) -> SharePayment:
     not_implemented()
 
 

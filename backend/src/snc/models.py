@@ -97,6 +97,8 @@ class User(Base):
         ),
         # Root is the only node without a parent, and the only one nobody invited.
         CheckConstraint("(parent_id IS NULL) = (invited_by IS NULL)", name="parent_iff_inviter"),
+        CheckConstraint("(pay_qr IS NULL) = (pay_qr_type IS NULL)", name="pay_qr_all_or_none"),
+        CheckConstraint("pay_qr_type IN ('image/png', 'image/jpeg')", name="pay_qr_type_enum"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -112,6 +114,10 @@ class User(Base):
     bank_bin: Mapped[str | None] = mapped_column(Text)
     bank_account_no: Mapped[str | None] = mapped_column(Text)
     bank_account_name: Mapped[str | None] = mapped_column(Text)
+    # Static QR fallback (SPEC §4): re-encoded image bytes (≤ 1 MiB) and their media type.
+    # deferred: up to 1 MiB; never load it with the row (tree/directory queries).
+    pay_qr: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    pay_qr_type: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _now()
 
 
@@ -213,8 +219,8 @@ class Bill(Base):
     event_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("events.id"), index=True
     )
+    # Always the creator (SPEC v0.6); there is no separate created_by.
     creditor_id: Mapped[uuid.UUID] = _user_fk()
-    created_by: Mapped[uuid.UUID] = _user_fk()
     total_vnd: Mapped[int] = mapped_column(BigInteger)
     split: Mapped[str] = mapped_column(Text)
     creditor_residue_vnd: Mapped[int] = mapped_column(BigInteger, server_default="0")

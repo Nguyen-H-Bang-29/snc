@@ -3,12 +3,13 @@ same operationId, same success status. Prevents silent drift from the contract."
 
 from __future__ import annotations
 
-from typing import Any, Final, cast
+from typing import Any, Final, cast, get_args
 
 import pytest
 import yaml
 from fastapi import FastAPI
 
+from snc.errors import ProblemCode
 from snc.settings import API_PREFIX
 from tests.conftest import REPO_ROOT
 
@@ -64,3 +65,9 @@ def test_operation_ids_and_success_status_match(
 ) -> None:
     mismatched = {k: (spec_ops[k], app_ops[k]) for k in spec_ops if spec_ops[k] != app_ops.get(k)}
     assert mismatched == {}
+
+
+def test_problem_codes_match_spec() -> None:
+    doc = yaml.safe_load((REPO_ROOT / "docs" / "openapi.yaml").read_text(encoding="utf-8"))
+    spec_codes = doc["components"]["schemas"]["ProblemCode"]["enum"]
+    assert sorted(get_args(ProblemCode)) == sorted(spec_codes)

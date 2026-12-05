@@ -19,7 +19,7 @@ uv run alembic check                  # models ↔ migrations drift
 
 - `src/snc/main.py` app factory · `settings.py` env (`SNC_*`) · `db.py` engine + per-request txn
 - `errors.py` RFC 9457 problems; raise `ApiError(status, code)` with a `ProblemCode`
-- `middleware.py` 415 guard (CSRF, SPEC §6) · `auth.py` session cookie → `Principal`
+- `middleware.py` 415 guard (CSRF, SPEC §6); only `PUT /me/pay-qr` takes image/png|jpeg (`_EXCEPTIONS`) · `auth.py` session cookie → `Principal`
 - `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut,
   invites · `tokens.py` random token + SHA-256 at rest
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from snc import tree
@@ -91,6 +91,36 @@ async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     not_implemented()
 
 
+@router.put(
+    "/me/pay-qr",
+    tags=["me"],
+    operation_id="putPayQr",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                t: {"schema": {"type": "string", "contentMediaType": t}}
+                for t in ("image/png", "image/jpeg")
+            },
+        }
+    },
+)
+async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
+    """Raw image body; the content-type guard already admitted only image/png|jpeg (SPEC §6)."""
+    not_implemented()
+
+
+@router.delete(
+    "/me/pay-qr",
+    tags=["me"],
+    operation_id="deletePayQr",
+    status_code=204,
+    response_class=Response,
+)
+async def delete_pay_qr(me: CurrentUser, db: DbSession) -> None:
+    not_implemented()
+
+
 # ---------------------------------------------------------------- invites
 @router.get("/invites", tags=["invites"], operation_id="listInvites")
 async def list_invites(me: CurrentUser, db: DbSession) -> list[Invite]:
@@ -164,6 +194,11 @@ async def cut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
 )
 async def uncut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
     await tree.uncut(db, me, id)
+
+
+@router.get("/users/{id}/pay-qr", tags=["users"], operation_id="getPayQr", response_class=Response)
+async def get_pay_qr(id: UUID, me: CurrentUser, db: DbSession) -> Response:
+    not_implemented()
 
 
 # ---------------------------------------------------------------- users directory

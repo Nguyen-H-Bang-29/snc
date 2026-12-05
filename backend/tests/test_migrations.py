@@ -36,8 +36,8 @@ async def _seed_bill(db: AsyncSession) -> None:
     params = {"r": _R, "b": _B}
     for stmt in (
         "INSERT INTO users (id, display_name, email, path) VALUES (:r, 'R', 'r@x.co', 'u1')",
-        "INSERT INTO bills (id, title, creditor_id, created_by, total_vnd, split)"
-        " VALUES (:b, 'B', :r, :r, 1000, 'equal')",
+        "INSERT INTO bills (id, title, creditor_id, total_vnd, split)"
+        " VALUES (:b, 'B', :r, 1000, 'equal')",
         "INSERT INTO bill_log (bill_id, actor_id, kind) VALUES (:b, :r, 'created')",
     ):
         await db.execute(text(stmt), params)
@@ -112,6 +112,24 @@ async def test_invite_placement_is_enumerated(db: AsyncSession) -> None:
             )
 
 
+@pytest.mark.parametrize(
+    ("qr", "qr_type"),
+    [(b"\x89", None), (None, "image/png"), (b"\x89", "image/gif")],
+)
+async def test_pay_qr_is_typed_all_or_none(
+    db: AsyncSession, qr: bytes | None, qr_type: str | None
+) -> None:
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await db.execute(
+                text(
+                    "INSERT INTO users (display_name, email, path, pay_qr, pay_qr_type)"
+                    " VALUES ('R', 'r@x.co', 'u1', :qr, :qr_type)"
+                ),
+                {"qr": qr, "qr_type": qr_type},
+            )
+
+
 @pytest.fixture
 def scratch_db_url(database_url: str) -> Iterator[str]:
     """An empty database in the session container, for migrations that must start below head."""
@@ -159,5 +177,45 @@ def test_0002_backfills_inviter_and_round_trips(scratch_db_url: str) -> None:
         with eng.connect() as conn:
             inviter = conn.execute(text("SELECT inviter_id FROM users WHERE id = :a"), {"a": _A})
             assert str(inviter.scalar_one()) == _R
+    finally:
+        eng.dispose()
+
+
+def test_0003_drops_bill_creator_and_round_trips(scratch_db_url: str) -> None:
+    """v0.6: creator = creditor, so created_by goes; downgrade restores it from creditor_id."""
+    cfg = alembic_config(scratch_db_url)
+    command.upgrade(cfg, "0002")
+    eng = create_engine(scratch_db_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, display_name, email, path)"
+                    " VALUES (:r, 'R', 'r@x.co', 'u1')"
+                ),
+                {"r": _R},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO bills (id, title, creditor_id, created_by, total_vnd, split)"
+                    " VALUES (:b, 'B', :r, :r, 1000, 'equal')"
+                ),
+                {"r": _R, "b": _B},
+            )
+
+        command.upgrade(cfg, "0003")
+        with eng.connect() as conn:
+            cols = conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns"
+                    " WHERE table_name = 'bills' AND column_name = 'created_by'"
+                )
+            )
+            assert cols.first() is None
+
+        command.downgrade(cfg, "0002")
+        with eng.connect() as conn:
+            creator = conn.execute(text("SELECT created_by FROM bills WHERE id = :b"), {"b": _B})
+            assert str(creator.scalar_one()) == _R
     finally:
         eng.dispose()
