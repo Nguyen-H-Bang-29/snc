@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.8.0
+  version: 0.9.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -27,7 +27,7 @@ servers:
 security:
   - session: []
 tags:
-  - { name: auth, description: "Email OTP and Google OIDC sign-in, sessions." }
+  - { name: auth, description: "Email OTP, password and Google OIDC sign-in, password reset links, sessions." }
   - { name: me, description: "Own profile and receiving bank account." }
   - { name: invites, description: "Single-use invite links." }
   - { name: tree, description: "Invite tree: any member reads it; members manage their strict subtree (SPEC §4)." }
@@ -147,6 +147,116 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /auth/password/login:
+    post:
+      tags: [auth]
+      operationId: passwordLogin
+      summary: Sign in with email + password
+      description: |
+        Unknown email and wrong password both return 400 credentials_invalid in constant-ish time
+        (a dummy Argon2id hash runs for unknown emails). Cut users get the same error.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordLogin' }
+      responses:
+        '200':
+          description: Signed in (is_new = false).
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400': { $ref: '#/components/responses/CredentialsInvalid' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/password/signup:
+    post:
+      tags: [auth]
+      operationId: passwordSignup
+      summary: Create an account from an invite with email + password (no email round-trip)
+      description: |
+        Creates the user under the inviter per placement, redeems the invite, sets the session cookie and
+        returns is_new = true. The email stays unverified until the first OTP or Google login with it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordSignup' }
+      responses:
+        '201':
+          description: Account created and signed in.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400':
+          description: 'Invite missing, expired, revoked or its inviter cut (code: invite_invalid).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: 'Email already has an account (code: email_taken) or invite already used (code: invite_redeemed).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/password-reset/{token}:
+    get:
+      tags: [auth]
+      operationId: lookupPasswordReset
+      summary: 'Public: whose password a reset link sets, and who created it'
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Valid link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordResetInfo' }
+        '400': { $ref: '#/components/responses/ResetInvalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/password-reset:
+    post:
+      tags: [auth]
+      operationId: redeemPasswordReset
+      summary: Set a new password from a reset link and sign in
+      description: Consumes the token, sets the password, deletes all the user's sessions, then creates a new one.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetRedeem' }
+      responses:
+        '200':
+          description: Password set; signed in (is_new = false).
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400': { $ref: '#/components/responses/ResetInvalid' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   # ---------------------------------------------------------------- me
   /me:
     get:
@@ -185,6 +295,26 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /me/password:
+    put:
+      tags: [me]
+      operationId: setPassword
+      summary: Set or change own password
+      description: current_password is required when a password is already set. Deletes all other sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordSet' }
+      responses:
+        '204': { description: Password set. }
+        '400': { $ref: '#/components/responses/CredentialsInvalid' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /me/pay-qr:
     put:
       tags: [me]
@@ -373,6 +503,26 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /users/{id}/password-reset:
+    post:
+      tags: [tree]
+      operationId: createPasswordReset
+      summary: Create a one-time password reset link for a node the caller manages (SPEC §4)
+      description: 24 h, single use; replaces any unused link for that user. The caller sends it out of band.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Link created. The raw token appears only in this response.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordResetCreated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /users/{id}/pay-qr:
     get:
       tags: [users]
@@ -883,10 +1033,21 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    CredentialsInvalid:
+      description: 'Email or password wrong, or account cut (code: credentials_invalid). Same response for unknown emails.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ResetInvalid:
+      description: 'Reset link unknown, expired, used, replaced, or its user cut (code: reset_invalid).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     Conflict:
       description: |
         State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
-        bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use.
+        bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use |
+        email_taken.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -988,6 +1149,9 @@ components:
         - internal_error
         - service_unavailable
         - email_unavailable
+        - credentials_invalid
+        - email_taken
+        - reset_invalid
     FieldError:
       type: object
       required: [loc, msg]
@@ -1015,6 +1179,53 @@ components:
         email: { type: string, format: email, maxLength: 254 }
         code: { type: string, pattern: '^[0-9]{6}$' }
         invite_token: { type: string }
+    PasswordText:
+      type: string
+      minLength: 8
+      maxLength: 128
+      description: NIST SP 800-63B policy (SPEC §4); no composition rules.
+    PasswordLogin:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, maxLength: 128 }
+    PasswordSignup:
+      type: object
+      additionalProperties: false
+      required: [email, password, invite_token]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { $ref: '#/components/schemas/PasswordText' }
+        invite_token: { type: string }
+    PasswordSet:
+      type: object
+      additionalProperties: false
+      required: [new_password]
+      properties:
+        current_password: { type: string, maxLength: 128 }
+        new_password: { $ref: '#/components/schemas/PasswordText' }
+    PasswordResetCreated:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string, format: uri, description: 'Absolute link /r/<token> to send to the member.' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    PasswordResetInfo:
+      type: object
+      required: [display_name, created_by, expires_at]
+      properties:
+        display_name: { type: string, description: Whose password the link sets. }
+        created_by: { type: string, description: Display name of the manager who created it. }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    PasswordResetRedeem:
+      type: object
+      additionalProperties: false
+      required: [token, new_password]
+      properties:
+        token: { type: string }
+        new_password: { $ref: '#/components/schemas/PasswordText' }
     LoginResult:
       type: object
       required: [me, is_new]
@@ -1047,11 +1258,13 @@ components:
           description: Server normalises to upper-case ASCII without diacritics, as banks display it.
     Me:
       type: object
-      required: [id, display_name, email, is_root, can_invite, bank, has_pay_qr, created_at]
+      required: [id, display_name, email, email_verified, has_password, is_root, can_invite, bank, has_pay_qr, created_at]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         display_name: { type: string }
         email: { type: string, format: email }
+        email_verified: { type: boolean, description: 'False after password signup until an OTP or Google login with this email.' }
+        has_password: { type: boolean }
         is_root: { type: boolean }
         can_invite: { type: boolean }
         bank:

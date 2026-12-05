@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.8** (2026-12-05: weekly repeat on create, home = calendar + debts, secondary in Me;
+Status: **draft v0.9** (2026-12-05: password login + manager-issued reset links, so email is not a single point of failure;
+v0.8: weekly repeat on create, home = calendar + debts, secondary in Me;
 v0.7: no event end time, RSVP cutoff or late-leave this iteration;
 v0.6: bill creator = creditor, payment method required up front;
 v0.5: static QR fallback to VietQR, bills list = mine + show-settled; v0.4.x: member-visible tree, subtree management, peer invites, 5xx problem responses).
@@ -48,8 +49,11 @@ details, sign-out) live in **Me**.
 ### A. Identity & invite tree
 - **A1** Member creates an invite link (single-use, expires 7 d), placing the invitee as child (default) or
   peer, and shares it. *2 taps.*
-- **A2** Invitee opens link → Google or email OTP → confirm display name → home. *~3 actions.*
-- **A3** Returning user signs in with Google or OTP; session lasts 30 d sliding.
+- **A2** Invitee opens link → Google, email + new password, or email OTP → confirm display name → home. *~3 actions.*
+- **A3** Returning user signs in with Google, email + password, or OTP; session lasts 30 d sliding.
+- **A8** Member sets or changes a password in Me (current password required once one is set).
+- **A9** Forgot password and no email: anyone who manages the member (§4 manage rule) creates a one-time reset
+  link and sends it over Zalo/Messenger; the member opens it, sets a new password and is signed in. *2 taps.*
 - **A4** Any member views the tree; cuts/uncuts a node they manage (affects its whole subtree). *2 taps + confirm.*
 - **A5** Member sees whom they invited, including peers placed under their parent.
 - **A6** Member toggles `can_invite` for a node they manage.
@@ -111,6 +115,21 @@ Every authenticated request checks `active(user)` — revocation is immediate. N
 **OTP.** 6 digits, stored hashed, 10 min TTL, max 5 attempts, ≤ 5 sends/email/hour and per-IP limit.
 OTP and Google login only succeed for an existing active user **or** with a valid invite token.
 Google: require `email_verified = true`; bind `google_sub` on first login.
+
+**Password.** Any of Google, OTP or password signs in; none depends on the others. Hash with **Argon2id**
+(RFC 9106 §4, second recommended option: m = 64 MiB, t = 3, p = 1; parameters stored in the PHC string so they can
+be raised later). Policy per NIST SP 800-63B §3.1.1.2: 8–128 characters, no composition rules, reject the 10k most
+common passwords. Login with an unknown email and with a wrong password return the same 400
+`credentials_invalid` and both run a hash (dummy hash for unknown emails) so timing does not reveal accounts.
+Throttle: 10 failures / account / 15 min and the per-IP limit → 429 with `Retry-After`. Password signup needs a
+valid invite; the email is then *unverified* (`email_verified_at` null) until the first OTP or Google login with it.
+Signing up with an email that already has an account → 409 `email_taken` (only invite holders can probe this).
+Setting, changing or resetting a password deletes all of the user's other sessions.
+
+**Reset links.** `POST /users/{id}/password-reset` (manage rule, so root can reset anyone except itself; root
+recovers via Google/OTP). Token: 32 random bytes, stored as SHA-256, single use, 24 h, and a new one replaces any
+unused one. Redeeming requires the target to be active. The link carries no secret beyond the token, so it is
+as sensitive as a session: the UI says to send it only to that person.
 Delivery failure: if the mail relay fails *transiently* while sending a code, `otp/request` returns 503
 `email_unavailable` with `Retry-After` (the OTP row is not kept, so the send budget is not consumed). This can
 reveal that an email has an account, but only during a relay outage: accepted trade-off for a ~40-person circle.
@@ -158,7 +177,9 @@ an open bill.
 users(id uuid pk, display_name text, email citext unique, google_sub text unique null,
       parent_id uuid fk null, invited_by uuid fk null, path ltree unique, can_invite bool default true,
       revoked_at timestamptz null, bank_bin text null, bank_account_no text null,
-      bank_account_name text null, pay_qr bytea null, pay_qr_type text null, created_at)
+      bank_account_name text null, pay_qr bytea null, pay_qr_type text null,
+      password_hash text null, password_set_at null, email_verified_at null, created_at)
+password_resets(token_hash bytea pk, user_id fk, created_by fk, expires_at, consumed_at null, created_at)
 invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer default child, expires_at,
         redeemed_by fk null, redeemed_at null, revoked_at null, created_at)
 sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at)
@@ -180,6 +201,8 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 |---|---|
 | `POST /auth/otp/request` · `POST /auth/otp/verify` | Email OTP (verify accepts optional `invite_token`) |
 | `GET /auth/google/start?invite=` · `GET /auth/google/callback` | Google OIDC |
+| `POST /auth/password/login` · `POST /auth/password/signup` (invite) · `PUT /me/password` | Password (§4) |
+| `POST /users/{id}/password-reset` · `GET /auth/password-reset/{token}` · `POST /auth/password-reset` | Manager-issued reset link |
 | `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
 | `PUT /me/pay-qr` (raw image body) · `DELETE /me/pay-qr` · `GET /users/{id}/pay-qr` | Static QR image (§4) |
 | `GET /invites/lookup/{token}` | Public: inviter name, validity |
