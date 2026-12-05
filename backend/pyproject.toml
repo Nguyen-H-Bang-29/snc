@@ -76,5 +76,7 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
+# SQLAlchemy async runs DB calls on greenlets; without this, lines after an await are missed.
+concurrency = ["greenlet", "thread"]
 source = ["snc"]
 branch = true

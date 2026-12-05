@@ -36,6 +36,7 @@ RsvpStatus = Literal["going", "waitlist", "left"]
 SplitMode = Literal["equal", "exact"]
 ShareStatus = Literal["unpaid", "paid"]
 BillLogKind = Literal["created", "edited", "voided", "share_paid", "share_unpaid"]
+InvitePlacement = Literal["child", "peer"]
 
 
 class Ltree(UserDefinedType[str]):
@@ -94,13 +95,17 @@ class User(Base):
             " AND (bank_bin IS NULL) = (bank_account_name IS NULL)",
             name="bank_all_or_none",
         ),
+        # Root is the only node without a parent, and the only one nobody invited.
+        CheckConstraint("(parent_id IS NULL) = (invited_by IS NULL)", name="parent_iff_inviter"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     display_name: Mapped[str] = mapped_column(Text)
     email: Mapped[str] = mapped_column(CITEXT(), unique=True)
     google_sub: Mapped[str | None] = mapped_column(Text, unique=True)
-    inviter_id: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
+    # Tree parent (path minus last label); differs from invited_by for peer invites (SPEC §4).
+    parent_id: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
+    invited_by: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
     path: Mapped[str] = mapped_column(Ltree(), unique=True)
     can_invite: Mapped[bool] = mapped_column(Boolean, server_default="true")
     revoked_at: Mapped[datetime | None] = _ts_null()
@@ -112,10 +117,12 @@ class User(Base):
 
 class Invite(Base):
     __tablename__ = "invites"
+    __table_args__ = (CheckConstraint("placement IN ('child', 'peer')", name="placement_enum"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     inviter_id: Mapped[uuid.UUID] = _user_fk()
+    placement: Mapped[InvitePlacement] = mapped_column(Text, server_default="child")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     redeemed_by: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
     redeemed_at: Mapped[datetime | None] = _ts_null()

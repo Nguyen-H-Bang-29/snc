@@ -20,6 +20,8 @@ uv run alembic check                  # models ↔ migrations drift
 - `src/snc/main.py` app factory · `settings.py` env (`SNC_*`) · `db.py` engine + per-request txn
 - `errors.py` RFC 9457 problems; raise `ApiError(status, code)` with a `ProblemCode`
 - `middleware.py` 415 guard (CSRF, SPEC §6) · `auth.py` session cookie → `Principal`
+- `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut,
+  invites · `tokens.py` random token + SHA-256 at rest
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)
 - `models.py` ORM (SPEC §5) · `schemas/` wire models (mirror `components.schemas`)
 - `routers/` one function per OpenAPI operation; `operation_id` must equal the spec's
@@ -38,4 +40,7 @@ uv run alembic check                  # models ↔ migrations drift
 - Email: depend on `Mailer` / `EmailSender`, never on `SmtpEmailSender`. Any new implementation
   must be added to the parametrized suite in `tests/mail/test_contract.py`. Endpoint tests use
   `tests.fakes.MemoryEmailSender` via `app.dependency_overrides[get_email_sender]`.
+- 5xx: unhandled → 500 `internal_error`; DB outage (SQLSTATE 08/53/57, refused connect) → 503
+  `service_unavailable`. `DbSession` uses `scope="function"` so COMMIT failures reach the client.
+  OTP send: `mail.deps.delivery_problem()` (transient → 503 `email_unavailable`, permanent → 204).
 - Never log subjects/bodies (OTP codes) or full addresses; use `mask_address`.

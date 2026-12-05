@@ -1,42 +1,30 @@
 """Session cookie → current user, with the invite-tree activeness check (SPEC §4).
 
-``active(u) ⇔ ¬∃a: a.path @> u.path ∧ a.revoked_at IS NOT NULL`` — evaluated in the same query
-that resolves the session, so revocation takes effect on the very next request. With the GiST
-index on ``users.path`` the ancestor probe is an index scan; for a tree of depth d it touches
-at most d+1 rows (Postgres ltree docs: https://www.postgresql.org/docs/16/ltree.html).
+``active(user)`` (snc.tree.active_clause) is evaluated in the same query that resolves the
+session, so revocation takes effect on the very next request.
 """
 
 from __future__ import annotations
 
-import hashlib
-import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final
 from uuid import UUID
 
 from fastapi import Cookie, Depends, Response
-from sqlalchemy import exists, select, update
-from sqlalchemy.orm import aliased
+from sqlalchemy import select, update
 
 from snc.db import DbSession
 from snc.errors import ApiError
 from snc.models import Session, User
 from snc.settings import SESSION_COOKIE, SESSION_TTL_SECONDS
+from snc.tokens import hash_token, new_token
+from snc.tree import active_clause
 
-TOKEN_BYTES: Final = 32  # 256 bits of entropy
+__all__ = ["CurrentUser", "Principal", "current_principal", "hash_token", "new_token"]
+
 # Refresh last_seen/expires_at at most this often, to avoid a write on every request.
 _TOUCH_INTERVAL: Final = timedelta(hours=1)
-
-
-def new_token() -> str:
-    """Opaque URL-safe random token for sessions and invites."""
-    return secrets.token_urlsafe(TOKEN_BYTES)
-
-
-def hash_token(token: str) -> bytes:
-    """SHA-256 of the token; only the hash is stored (a DB leak yields no usable sessions)."""
-    return hashlib.sha256(token.encode()).digest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,16 +65,11 @@ async def current_principal(
     now = datetime.now(UTC)
     token_hash = hash_token(token)
 
-    ancestor = aliased(User)
-    cut_ancestor = exists().where(
-        ancestor.path.op("@>")(User.path),
-        ancestor.revoked_at.is_not(None),
-    )
     row = (
         await db.execute(
-            select(User.id, User.path, User.inviter_id, User.can_invite, Session.last_seen_at)
+            select(User.id, User.path, User.parent_id, User.can_invite, Session.last_seen_at)
             .join(Session, Session.user_id == User.id)
-            .where(Session.token_hash == token_hash, Session.expires_at > now, ~cut_ancestor)
+            .where(Session.token_hash == token_hash, Session.expires_at > now, active_clause(User))
         )
     ).one_or_none()
     if row is None:
@@ -103,19 +86,9 @@ async def current_principal(
     return Principal(
         user_id=row.id,
         path=row.path,
-        is_root=row.inviter_id is None,
+        is_root=row.parent_id is None,
         can_invite=row.can_invite,
     )
 
 
 CurrentUser = Annotated[Principal, Depends(current_principal)]
-
-
-async def require_root(principal: CurrentUser) -> Principal:
-    """403 unless the caller is the tree root."""
-    if not principal.is_root:
-        raise ApiError(403, "forbidden")
-    return principal
-
-
-RootUser = Annotated[Principal, Depends(require_root)]

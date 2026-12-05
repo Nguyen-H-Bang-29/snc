@@ -19,7 +19,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from testcontainers.community.postgres import PostgresContainer
 
-from snc.db import make_engine
+from snc.db import get_session, make_engine
 from snc.main import create_app
 from snc.settings import Settings
 
@@ -89,3 +89,19 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
         AsyncClient(transport=ASGITransport(app=app), base_url="https://snc.test") as c,
     ):
         yield c
+
+
+@pytest.fixture
+async def api(app: FastAPI, db: AsyncSession) -> AsyncIterator[AsyncClient]:
+    """Client whose requests run inside the test's rolled-back ``db`` transaction, so endpoint
+    tests can seed rows with tests.factories and observe the handler's writes."""
+
+    async def _same_session() -> AsyncIterator[AsyncSession]:
+        yield db
+
+    app.dependency_overrides[get_session] = _same_session
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="https://snc.test") as c:
+            yield c
+    finally:
+        app.dependency_overrides.pop(get_session, None)

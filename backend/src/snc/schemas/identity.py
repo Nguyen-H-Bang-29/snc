@@ -7,7 +7,9 @@ from uuid import UUID
 
 from pydantic import EmailStr, Field, model_validator
 
+from snc.models import InvitePlacement
 from snc.schemas.common import DisplayName, RequestModel, ResponseModel, Timestamp, UserRef
+from snc.tree import NodeView
 
 Email = Annotated[EmailStr, Field(max_length=254)]
 
@@ -63,15 +65,39 @@ class MePatch(RequestModel):
 
 # ---------------------------------------------------------------- tree
 class TreeNode(ResponseModel):
+    """A node as seen by the caller: ``email`` only for root, ``can_manage`` per SPEC §4."""
+
     id: UUID
     display_name: str
-    email: str
-    inviter_id: UUID | None
+    email: str | None
+    parent_id: UUID | None
+    invited_by: UserRef | None
     depth: Annotated[int, Field(ge=0)]
     can_invite: bool
+    can_manage: bool
     revoked_at: Timestamp | None
     active: bool
     created_at: Timestamp
+
+    @classmethod
+    def from_view(cls, node: NodeView) -> TreeNode:
+        u = node.user
+        inv = node.invited_by
+        return cls(
+            id=u.id,
+            display_name=u.display_name,
+            email=u.email if node.email_visible else None,
+            parent_id=u.parent_id,
+            invited_by=None
+            if inv is None
+            else UserRef(id=inv.id, display_name=inv.display_name, active=inv.active),
+            depth=node.depth,
+            can_invite=u.can_invite,
+            can_manage=node.can_manage,
+            revoked_at=u.revoked_at,
+            active=node.active,
+            created_at=u.created_at,
+        )
 
 
 class UserPatch(RequestModel):
@@ -82,6 +108,10 @@ class UserPatch(RequestModel):
 InviteStatus = Literal["pending", "redeemed", "expired", "revoked"]
 
 
+class InviteCreate(RequestModel):
+    placement: InvitePlacement = "child"
+
+
 class InvitePublic(ResponseModel):
     inviter: UserRef
     expires_at: Timestamp
@@ -90,6 +120,7 @@ class InvitePublic(ResponseModel):
 class Invite(ResponseModel):
     id: UUID
     status: InviteStatus
+    placement: InvitePlacement
     created_at: Timestamp
     expires_at: Timestamp
     redeemed_by: UserRef | None

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, create_engine, make_url, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from snc.models import Base
+from tests.conftest import alembic_config
 
 pytestmark = pytest.mark.db
 
@@ -25,6 +29,7 @@ async def test_models_match_migrated_schema(engine: AsyncEngine) -> None:
 
 _R = "00000000-0000-0000-0000-000000000001"
 _B = "00000000-0000-0000-0000-00000000000b"
+_A = "00000000-0000-0000-0000-00000000000a"
 
 
 async def _seed_bill(db: AsyncSession) -> None:
@@ -71,3 +76,88 @@ async def test_bank_fields_all_or_none(db: AsyncSession) -> None:
                     " VALUES ('A', 'a@x.co', 'u1', '970436')"
                 )
             )
+
+
+async def test_only_root_lacks_parent_and_inviter(db: AsyncSession) -> None:
+    await db.execute(
+        text("INSERT INTO users (id, display_name, email, path) VALUES (:r, 'R', 'r@x.co', 'u1')"),
+        {"r": _R},
+    )
+
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await db.execute(
+                text(
+                    "INSERT INTO users (display_name, email, path, parent_id)"
+                    " VALUES ('A', 'a@x.co', 'u1.u2', :r)"
+                ),
+                {"r": _R},
+            )
+
+
+async def test_invite_placement_is_enumerated(db: AsyncSession) -> None:
+    await db.execute(
+        text("INSERT INTO users (id, display_name, email, path) VALUES (:r, 'R', 'r@x.co', 'u1')"),
+        {"r": _R},
+    )
+
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await db.execute(
+                text(
+                    "INSERT INTO invites (token_hash, inviter_id, placement, expires_at)"
+                    " VALUES ('\\x00', :r, 'sibling', now())"
+                ),
+                {"r": _R},
+            )
+
+
+@pytest.fixture
+def scratch_db_url(database_url: str) -> Iterator[str]:
+    """An empty database in the session container, for migrations that must start below head."""
+    admin = create_engine(database_url, isolation_level="AUTOCOMMIT")
+    name = "snc_migration_scratch"
+    with admin.connect() as conn:
+        conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+        conn.execute(text(f"CREATE DATABASE {name}"))
+    try:
+        yield make_url(database_url).set(database=name).render_as_string(hide_password=False)
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
+        admin.dispose()
+
+
+def test_0002_backfills_inviter_and_round_trips(scratch_db_url: str) -> None:
+    """Sync test: Alembic's env.py runs its own event loop."""
+    cfg = alembic_config(scratch_db_url)
+    command.upgrade(cfg, "0001")
+    eng = create_engine(scratch_db_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, display_name, email, path, inviter_id) VALUES"
+                    " (:r, 'R', 'r@x.co', 'u1', NULL), (:a, 'A', 'a@x.co', 'u1.u2', :r)"
+                ),
+                {"r": _R, "a": _A},
+            )
+
+        command.upgrade(cfg, "0002")
+        with eng.connect() as conn:
+            rows = conn.execute(
+                text("SELECT path::text, parent_id, invited_by FROM users ORDER BY path")
+            )
+            assert [
+                (p, str(par) if par else None, str(inv) if inv else None) for p, par, inv in rows
+            ] == [
+                ("u1", None, None),
+                ("u1.u2", _R, _R),
+            ]
+
+        command.downgrade(cfg, "0001")
+        with eng.connect() as conn:
+            inviter = conn.execute(text("SELECT inviter_id FROM users WHERE id = :a"), {"a": _A})
+            assert str(inviter.scalar_one()) == _R
+    finally:
+        eng.dispose()
