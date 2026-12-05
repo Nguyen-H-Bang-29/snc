@@ -1,7 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.4.1** (2026-12-05: tree visible to all members, subtree management, peer invites;
-5xx problem responses).
+Status: **draft v0.5** (2026-12-05: static QR image as fallback to VietQR; bills list = mine + show-settled;
+v0.4.x: member-visible tree, subtree management, peer invites, 5xx problem responses).
 This file and `docs/openapi.yaml` are the contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
 
 ## 1. Product
@@ -9,7 +9,7 @@ This file and `docs/openapi.yaml` are the contract between the `backend` and `fr
 Private, mobile-browser-first web app for a circle of ~40 people. Two features at launch:
 
 1. **Gatherings** — schedule events (badminton first, generic by design), RSVP in one tap.
-2. **Bills** — split a cost, each debtor pays the creditor directly via VietQR, track payment status with history.
+2. **Bills** — split a cost, each debtor pays the creditor directly via VietQR (or the creditor's own QR image), track payment status with history.
 
 Design principle: every primary action is ≤ 2 taps from home. Home shows *upcoming events* and
 *you owe / you're owed*.
@@ -25,6 +25,7 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 | Invites | Any active member with `can_invite` may invite, placing the invitee as **child** (under me, default) or **peer** (under my parent; not for root). `can_invite` is toggled by any ancestor. No quotas. |
 | Event cost | Events carry no money. Costs are always a bill, optionally spawned from an event. |
 | Settlement | One transfer per (bill, debtor) → creditor. **No netting** across bills. |
+| Receiving money | Bank account → **VietQR** generated per share (amount + memo prefilled). Otherwise an uploaded **static QR image** (any bank or wallet; debtor types amount + memo). VietQR takes priority when both are set. |
 | Payment status | `unpaid` / `paid`; **either** debtor or creditor may set it. Every change is logged. |
 | Locale | Vietnamese UI only, VND only, display tz `Asia/Ho_Chi_Minh`. Code/identifiers in English. |
 | Notifications | None in v1. Share links/text into existing Zalo/Messenger groups. |
@@ -47,7 +48,8 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 - **A4** Any member views the tree; cuts/uncuts a node they manage (affects its whole subtree). *2 taps + confirm.*
 - **A5** Member sees whom they invited, including peers placed under their parent.
 - **A6** Member toggles `can_invite` for a node they manage.
-- **A7** Member sets bank (from NAPAS BIN list) + account number + account name once, to receive VietQR.
+- **A7** Member sets how they receive money, once: bank (from NAPAS BIN list) + account number + account name
+  for VietQR, and/or an uploaded QR image (PNG/JPEG ≤ 1 MiB) from any bank or wallet app. VietQR wins if both.
 
 ### B. Gatherings
 - **B1** Host creates an event: title, activity (free text, default "Cầu lông"), start/end, location,
@@ -67,14 +69,16 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 ### C. Bills
 - **C1** Creator makes a bill: title, total (VND), creditor (default: me), participants, split
   (`equal` by units | `exact` amounts), optional link to an event. Standalone bills are first-class.
-- **C2** Debtor opens the bill → sees own amount + VietQR → pays in banking app → taps **Đã trả**. *2 taps.*
+- **C2** Debtor opens the bill → sees own amount + the creditor's QR (VietQR with amount and memo prefilled, or
+  the static image with amount and memo to copy) → pays in their app → taps **Đã trả**. *2 taps.*
 - **C3** Creditor can mark any share paid/unpaid too (cash, or correcting a mistake).
 - **C4** Bill page shows per-share status and a full history timeline (who did what, when).
 - **C5** Home: total *you owe* and *you're owed*, listing open shares.
 - **C6** Creditor taps **Nhắc** → share text listing unpaid people and amounts.
 - **C7** Creator/creditor can edit a bill only while **no share is paid**; otherwise void and recreate.
   Voiding is logged and keeps the bill readable.
-- **C8** Bills list with filters: open / settled / all; mine / all.
+- **C8** Bills list of *my* bills (creator, creditor or debtor), open ones by default; one "show settled"
+  checkbox adds settled and voided bills. A create-bill button sits on the list.
 
 ## 4. Domain rules & invariants
 
@@ -129,6 +133,12 @@ tag 38 with GUID `A000000727`, BIN + account, service `QRIBFTTA`; currency 704; 
 62.08 purpose = ASCII memo `SNC B<bill_no> <name-ascii>` (≤ 25 chars); tag 63 CRC-16/CCITT-FALSE.
 Frontend renders the payload string as a QR. Bank list is a static JSON snapshot in the repo.
 
+**Static QR.** A member may upload one QR image (`image/png` or `image/jpeg`, ≤ 1 MiB, type checked by magic
+bytes, never by name). The server re-encodes it to strip metadata (EXIF location etc.) and serves it with its
+own content type and `X-Content-Type-Options: nosniff`. **Payment method resolution** per share: creditor has a
+bank account → `vietqr`; else has an image → `image` (same memo, shown for copying; amount shown for typing);
+else 409 `creditor_no_payment`.
+
 **Time.** Store `timestamptz` (UTC). Display `Asia/Ho_Chi_Minh`.
 
 ## 5. Data model (Postgres 16, extensions: `ltree`, `citext`)
@@ -137,7 +147,7 @@ Frontend renders the payload string as a QR. Bank list is a static JSON snapshot
 users(id uuid pk, display_name text, email citext unique, google_sub text unique null,
       parent_id uuid fk null, invited_by uuid fk null, path ltree unique, can_invite bool default true,
       revoked_at timestamptz null, bank_bin text null, bank_account_no text null,
-      bank_account_name text null, created_at)
+      bank_account_name text null, pay_qr bytea null, pay_qr_type text null, created_at)
 invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer default child, expires_at,
         redeemed_by fk null, redeemed_at null, revoked_at null, created_at)
 sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at)
@@ -160,6 +170,7 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `POST /auth/otp/request` · `POST /auth/otp/verify` | Email OTP (verify accepts optional `invite_token`) |
 | `GET /auth/google/start?invite=` · `GET /auth/google/callback` | Google OIDC |
 | `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
+| `PUT /me/pay-qr` (raw image body) · `DELETE /me/pay-qr` · `GET /users/{id}/pay-qr` | Static QR image (§4) |
 | `GET /invites/lookup/{token}` | Public: inviter name, validity |
 | `POST /invites` `{placement}` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
 | `GET /tree` · `POST /users/{id}/cut` · `POST /users/{id}/uncut` · `PATCH /users/{id}` | Tree: any member. Mutations: manage rule (§4) |
@@ -167,10 +178,10 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `GET /events?scope=upcoming\|past` · `POST /events` · `GET/PATCH /events/{id}` | Events |
 | `POST /events/{id}/cancel` · `POST /events/{id}/repeat` · `GET /events/{id}/ics` | Event actions |
 | `PUT /events/{id}/rsvp` `{guests}` · `DELETE /events/{id}/rsvp` | Join/update/leave |
-| `GET /bills?status=&mine=` · `POST /bills` · `GET/PUT /bills/{id}` · `POST /bills/{id}/void` | Bills (PUT = full draft replacement) |
+| `GET /bills?include_settled=` · `POST /bills` · `GET/PUT /bills/{id}` · `POST /bills/{id}/void` | Bills (PUT = full draft replacement) |
 | `POST /bills/preview` | Compute split without saving (form live preview; no bill exists yet) |
 | `PUT /bills/{id}/shares/{debtor_id}/status` `{status}` | Mark paid/unpaid |
-| `GET /bills/{id}/shares/{debtor_id}/vietqr` | EMVCo payload string |
+| `GET /bills/{id}/shares/{debtor_id}/payment` | How to pay one share: VietQR payload or static image (§4) |
 | `GET /balances` | Home: owe / owed |
 | `GET /banks` | NAPAS BIN list |
 
@@ -179,7 +190,9 @@ Share text (B7) and reminder text (C6) are composed client-side from API data; n
 Errors: RFC 9457 `application/problem+json` with a machine-readable `code`; validation (schema or domain) is 422.
 Any operation may return 500 `internal_error` (unexpected failure; no internals in the body) and 503
 `service_unavailable` (e.g. database unreachable) with `Retry-After`; `otp/request` adds 503 `email_unavailable` (§4). Mutations require `Content-Type: application/json`
-(+ SameSite=Lax cookie) as CSRF defence; no CORS (same origin).
+(+ SameSite=Lax cookie) as CSRF defence; no CORS (same origin). Sole exception: `PUT /me/pay-qr` takes
+`image/png` or `image/jpeg`. That is also not a CORS-safelisted type, so a cross-site request still needs a
+preflight, which fails without CORS: the same defence holds.
 
 ## 7. Stack & layout
 

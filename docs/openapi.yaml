@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.4.1
+  version: 0.5.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -13,7 +13,8 @@ info:
       Path=/; 30-day sliding). Every authenticated request checks invite-tree activeness;
       a cut user gets 401.
     - CSRF: every mutation (POST/PUT/PATCH/DELETE) must send Content-Type: application/json,
-      even with an empty body ({}); otherwise 415.
+      even with an empty body ({}); otherwise 415. Sole exception: PUT /me/pay-qr (raw image,
+      also not CORS-safelisted).
     - Errors: RFC 9457 application/problem+json with a machine-readable code (see Problem).
       Every operation may also return 500 internal_error and 503 service_unavailable (listed on each).
     - Money: integer VND (int64), never fractional. Amounts are below 2^53, so they are safe as
@@ -182,6 +183,45 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /me/pay-qr:
+    put:
+      tags: [me]
+      operationId: putPayQr
+      summary: Upload or replace my static QR image (SPEC §4)
+      description: |
+        Raw image body. The only mutation not sent as JSON: image/png and image/jpeg are not
+        CORS-safelisted, so the CSRF defence still holds. Type is checked by magic bytes; the server
+        re-encodes to strip metadata.
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, contentMediaType: image/png, maxLength: 1048576 }
+          image/jpeg:
+            schema: { type: string, contentMediaType: image/jpeg, maxLength: 1048576 }
+      responses:
+        '200':
+          description: Updated user (has_pay_qr = true).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [me]
+      operationId: deletePayQr
+      summary: Remove my static QR image. Idempotent.
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   # ---------------------------------------------------------------- invites
   /invites:
     get:
@@ -325,6 +365,26 @@ paths:
         '204': { description: Uncut. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /users/{id}/pay-qr:
+    get:
+      tags: [users]
+      operationId: getPayQr
+      summary: A member's static QR image. Any active member.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The image, served with X-Content-Type-Options nosniff.
+          content:
+            image/png:
+              schema: { type: string, contentMediaType: image/png }
+            image/jpeg:
+              schema: { type: string, contentMediaType: image/jpeg }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
@@ -543,20 +603,15 @@ paths:
     get:
       tags: [bills]
       operationId: listBills
-      summary: Bills list with filters
+      summary: My bills (creator, creditor or debtor), newest first
       description: |
-        status: open = not voided and some share unpaid; settled = not voided and all paid;
-        all = everything including voided. mine = I am the creator, the creditor or a debtor.
-        Newest first.
+        Open bills (not voided, some share unpaid) by default. include_settled=true adds settled
+        (all shares paid) and voided bills. Any bill stays readable by id (getBill).
       parameters:
-        - name: status
+        - name: include_settled
           in: query
           required: false
-          schema: { type: string, enum: [open, settled, all], default: open }
-        - name: mine
-          in: query
-          required: false
-          schema: { type: boolean, default: true }
+          schema: { type: boolean, default: false }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -711,20 +766,20 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
-  /bills/{id}/shares/{debtor_id}/vietqr:
+  /bills/{id}/shares/{debtor_id}/payment:
     get:
       tags: [bills]
-      operationId: getShareVietQr
-      summary: VietQR (EMVCo MPM) payload for paying one share. Debtor or creditor only.
+      operationId: getSharePayment
+      summary: How to pay one share (VietQR if the creditor has a bank account, else their static QR). Debtor or creditor only.
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/DebtorId'
       responses:
         '200':
-          description: Payload plus the fields needed for manual transfer.
+          description: Payment method resolved per SPEC §4, plus amount and memo.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/VietQr' }
+              schema: { $ref: '#/components/schemas/SharePayment' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -824,12 +879,17 @@ components:
     Conflict:
       description: |
         State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
-        bill_locked | bill_voided | creditor_share_immutable | creditor_no_bank.
+        bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: 'Upload over the size limit (code: payload_too_large).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     UnsupportedMediaType:
-      description: 'Mutation without Content-Type: application/json (code: unsupported_media_type).'
+      description: 'Mutation without Content-Type: application/json, or pay-qr upload not image/png|jpeg (code: unsupported_media_type).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -903,6 +963,7 @@ components:
         - not_found
         - validation_failed
         - unsupported_media_type
+        - payload_too_large
         - rate_limited
         - otp_invalid
         - invite_invalid
@@ -914,7 +975,7 @@ components:
         - bill_locked
         - bill_voided
         - creditor_share_immutable
-        - creditor_no_bank
+        - creditor_no_payment
         - not_share_party
         - internal_error
         - service_unavailable
@@ -978,7 +1039,7 @@ components:
           description: Server normalises to upper-case ASCII without diacritics, as banks display it.
     Me:
       type: object
-      required: [id, display_name, email, is_root, can_invite, bank, created_at]
+      required: [id, display_name, email, is_root, can_invite, bank, has_pay_qr, created_at]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         display_name: { type: string }
@@ -986,9 +1047,11 @@ components:
         is_root: { type: boolean }
         can_invite: { type: boolean }
         bank:
+          description: When set, debtors pay this user via VietQR (takes priority over pay-qr).
           oneOf:
             - $ref: '#/components/schemas/BankAccount'
             - type: 'null'
+        has_pay_qr: { type: boolean, description: 'A static QR image is uploaded (GET /users/{id}/pay-qr).' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
     MePatch:
       type: object
@@ -1385,18 +1448,36 @@ components:
       required: [status]
       properties:
         status: { $ref: '#/components/schemas/ShareStatus' }
+    SharePayment:
+      type: object
+      required: [method, amount_vnd, memo, vietqr, image_url]
+      properties:
+        method: { type: string, enum: [vietqr, image] }
+        amount_vnd: { $ref: '#/components/schemas/Vnd' }
+        memo:
+          type: string
+          maxLength: 25
+          description: ASCII transfer memo (embedded in tag 62.08 for vietqr; shown for copying for image).
+        vietqr:
+          description: Set iff method = vietqr.
+          oneOf:
+            - $ref: '#/components/schemas/VietQr'
+            - type: 'null'
+        image_url:
+          description: Set iff method = image; same-origin path to GET /users/{id}/pay-qr.
+          oneOf:
+            - type: string
+            - type: 'null'
     VietQr:
       type: object
-      required: [payload, amount_vnd, bank, account_no, account_name, memo]
+      required: [payload, bank, account_no, account_name]
       properties:
         payload:
           type: string
-          description: EMVCo MPM string (NAPAS VietQR profile) with CRC; render as QR as-is.
-        amount_vnd: { $ref: '#/components/schemas/Vnd' }
+          description: EMVCo MPM string (NAPAS VietQR profile) with amount, memo and CRC; render as QR as-is.
         bank: { $ref: '#/components/schemas/Bank' }
         account_no: { type: string }
         account_name: { type: string }
-        memo: { type: string, maxLength: 25, description: ASCII transfer memo embedded in tag 62.08. }
 
     # ------------------------------------------------------------ home / reference
     OpenShare:
