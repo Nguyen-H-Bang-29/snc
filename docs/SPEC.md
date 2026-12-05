@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.6** (2026-12-05: bill creator = creditor, payment method required up front;
+Status: **draft v0.7** (2026-12-05: no event end time, RSVP cutoff or late-leave this iteration;
+v0.6: bill creator = creditor, payment method required up front;
 v0.5: static QR fallback to VietQR, bills list = mine + show-settled; v0.4.x: member-visible tree, subtree management, peer invites, 5xx problem responses).
 This file and `docs/openapi.yaml` are the contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
 
@@ -53,17 +54,17 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
   for VietQR, and/or an uploaded QR image (PNG/JPEG ≤ 1 MiB) from any bank or wallet app. VietQR wins if both.
 
 ### B. Gatherings
-- **B1** Host creates an event: title, activity (free text, default "Cầu lông"), start/end, location,
-  optional capacity, optional RSVP cutoff, notes. *1 form.*
+- **B1** Host creates an event: title, date + start time, location; optional capacity, activity (free text,
+  default "Cầu lông") and notes. *1 form, fits one phone screen.*
 - **B2** "Repeat" duplicates an event shifted +7 days, RSVPs empty. *1 tap.*
 - **B3** Member taps **Join** / **Leave**. *1 tap.* Join is the only RSVP action: no maybe/decline, no confirm dialog.
 - **B4** If your units (1 + guests) don't fit the remaining capacity, Join puts you on the waitlist.
   Any leave (or capacity increase) promotes waitlisted entries in join order, **skipping entries that
   don't fit** (first-fit), so one large group never blocks smaller ones.
 - **B5** Member sets +N guests with a stepper. *1 tap per guest.*
-- **B6** Leaving after the RSVP cutoff is allowed but flagged `late_leave` (visible to host).
+- **B6** *(Deferred: RSVP cutoff and late-leave flag, see §8.)*
 - **B7** Share button produces text with link, time, place, roster, open spots.
-- **B8** Download `.ics` for an event.
+- **B8** Download `.ics` for an event (DTSTART only; no end time this iteration).
 - **B9** Host edits or cancels an event; cancelled events stay visible, marked.
 - **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests;
   the host is the creditor.
@@ -119,10 +120,9 @@ The creditor is a participant only if selected (selected by default; in event pr
 went). If selected, their units count in the split and their share is recorded `paid` from creation;
 if not, the total is split among the other participants only.
 
-**RSVP.** One row per (event, user); Join/Leave are the only actions. Leave sets `status = left`,
-`left_at`, and `late_leave` if after the cutoff; the row is kept so the host sees late leaves.
-Re-joining is a fresh join: `joined_at` resets (back of the waitlist queue), `guests = 0`,
-`left_at`/`late_leave` cleared. Raising guests while `going` is rejected (409) if the extra units
+**RSVP.** One row per (event, user); Join/Leave are the only actions. Leave sets `status = left` and
+`left_at`; the row is kept but not shown in the roster. Re-joining is a fresh join: `joined_at` resets
+(back of the waitlist queue), `guests = 0`, `left_at` cleared. Raising guests while `going` is rejected (409) if the extra units
 don't fit; capacity `null` = unlimited.
 
 **Payment status.** Per share: `unpaid | paid`, with `status_set_by`, `status_set_at`.
@@ -158,10 +158,10 @@ invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer
         redeemed_by fk null, redeemed_at null, revoked_at null, created_at)
 sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at)
 email_otps(id pk, email citext, code_hash bytea, expires_at, attempts int, consumed_at null, created_at)
-events(id uuid pk, host_id fk, title, activity, starts_at, ends_at null, location, capacity int null,
-       rsvp_cutoff null, notes, cancelled_at null, created_at, updated_at)
+events(id uuid pk, host_id fk, title, activity, starts_at, location, capacity int null,
+       notes, cancelled_at null, created_at, updated_at)
 rsvps(event_id fk, user_id fk, guests int ≥0, status going|waitlist|left, joined_at,
-      late_leave bool default false, left_at null, pk(event_id,user_id))
+      left_at null, pk(event_id,user_id))
 bills(id uuid pk, no serial unique, title, event_id fk null, creditor_id fk,
       total_vnd bigint >0, split equal|exact, creditor_residue_vnd bigint, voided_at null, created_at)
 bill_shares(bill_id fk, debtor_id fk, units int ≥1, amount_vnd bigint ≥0, status unpaid|paid,
@@ -212,4 +212,5 @@ preflight, which fails without CORS: the same defence holds.
 ## 8. Out of scope (v1)
 
 Netting, bank-webhook reconciliation, push/email notifications (besides OTP), recurring series,
-multi-currency, i18n, guest accounts, invite quotas.
+multi-currency, i18n, guest accounts, invite quotas. Deferred to a later iteration: event end time /
+duration, RSVP cutoff and the `late_leave` flag (B6).

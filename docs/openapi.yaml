@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.6.0
+  version: 0.7.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -418,7 +418,8 @@ paths:
       operationId: listEvents
       summary: Upcoming or past events
       description: |
-        upcoming = coalesce(ends_at, starts_at) >= now, ordered by starts_at ascending;
+        upcoming = starts_at >= start of today in Asia/Ho_Chi_Minh (today's events stay listed all day),
+        ordered by starts_at ascending;
         past = the rest, ordered by starts_at descending. Cancelled events are included.
       parameters:
         - name: scope
@@ -543,7 +544,7 @@ paths:
     get:
       tags: [events]
       operationId: getEventIcs
-      summary: RFC 5545 calendar file for one event
+      summary: RFC 5545 calendar file for one event (DTSTART only, no DTEND)
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -589,7 +590,7 @@ paths:
     delete:
       tags: [events]
       operationId: leaveEvent
-      summary: Leave (flags late_leave after the cutoff; promotes the waitlist). Idempotent.
+      summary: Leave (promotes the waitlist). Idempotent.
       responses:
         '200':
           description: Event with updated roster.
@@ -1162,21 +1163,11 @@ components:
         title: { type: string, minLength: 1, maxLength: 100 }
         activity: { type: string, minLength: 1, maxLength: 50, default: Cầu lông }
         starts_at: { $ref: '#/components/schemas/Timestamp' }
-        ends_at:
-          description: Must be after starts_at.
-          oneOf:
-            - $ref: '#/components/schemas/Timestamp'
-            - type: 'null'
         location: { type: string, minLength: 1, maxLength: 200 }
         capacity:
           description: Max going units (members + guests); null = unlimited.
           oneOf:
             - { type: integer, minimum: 1, maximum: 1000 }
-            - type: 'null'
-        rsvp_cutoff:
-          description: Must be at or before starts_at. Leaving after it sets late_leave.
-          oneOf:
-            - $ref: '#/components/schemas/Timestamp'
             - type: 'null'
         notes: { type: string, maxLength: 2000, default: '' }
     EventCreate:
@@ -1194,14 +1185,13 @@ components:
       enum: [going, waitlist, left]
     Rsvp:
       type: object
-      required: [user, guests, units, status, joined_at, late_leave, left_at]
+      required: [user, guests, units, status, joined_at, left_at]
       properties:
         user: { $ref: '#/components/schemas/UserRef' }
         guests: { type: integer, minimum: 0 }
         units: { type: integer, minimum: 1, description: 1 + guests. }
         status: { $ref: '#/components/schemas/RsvpStatus' }
         joined_at: { $ref: '#/components/schemas/Timestamp' }
-        late_leave: { type: boolean }
         left_at:
           oneOf:
             - $ref: '#/components/schemas/Timestamp'
@@ -1214,7 +1204,7 @@ components:
         guests: { type: integer, minimum: 0, maximum: 20 }
     EventSummary:
       type: object
-      required: [id, host, title, activity, starts_at, ends_at, location, capacity, going_units,
+      required: [id, host, title, activity, starts_at, location, capacity, going_units,
                  waitlist_count, cancelled_at, my_rsvp]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
@@ -1222,10 +1212,6 @@ components:
         title: { type: string }
         activity: { type: string }
         starts_at: { $ref: '#/components/schemas/Timestamp' }
-        ends_at:
-          oneOf:
-            - $ref: '#/components/schemas/Timestamp'
-            - type: 'null'
         location: { type: string }
         capacity:
           oneOf:
@@ -1246,18 +1232,14 @@ components:
       allOf:
         - $ref: '#/components/schemas/EventSummary'
         - type: object
-          required: [rsvp_cutoff, notes, created_at, updated_at, roster]
+          required: [notes, created_at, updated_at, roster]
           properties:
-            rsvp_cutoff:
-              oneOf:
-                - $ref: '#/components/schemas/Timestamp'
-                - type: 'null'
             notes: { type: string }
             created_at: { $ref: '#/components/schemas/Timestamp' }
             updated_at: { $ref: '#/components/schemas/Timestamp' }
             roster:
               type: array
-              description: 'All RSVPs: going and waitlist in joined_at order, then left.'
+              description: 'Going and waitlist RSVPs in joined_at order (left RSVPs are not listed).'
               items: { $ref: '#/components/schemas/Rsvp' }
     EventPage:
       type: object
