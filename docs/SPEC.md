@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.7** (2026-12-05: no event end time, RSVP cutoff or late-leave this iteration;
+Status: **draft v0.8** (2026-12-05: weekly repeat on create, home = calendar + debts, secondary in Me;
+v0.7: no event end time, RSVP cutoff or late-leave this iteration;
 v0.6: bill creator = creditor, payment method required up front;
 v0.5: static QR fallback to VietQR, bills list = mine + show-settled; v0.4.x: member-visible tree, subtree management, peer invites, 5xx problem responses).
 This file and `docs/openapi.yaml` are the contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
@@ -12,8 +13,10 @@ Private, mobile-browser-first web app for a circle of ~40 people. Two features a
 1. **Gatherings** — schedule events (badminton first, generic by design), RSVP in one tap.
 2. **Bills** — split a cost, each debtor pays the creditor directly via VietQR (or the creditor's own QR image), track payment status with history.
 
-Design principle: every primary action is ≤ 2 taps from home. Home shows *upcoming events* and
-*you owe / you're owed*.
+Design principle: every primary action is ≤ 2 taps from home. Home shows only the frequent
+things: create event / bill, *what you owe* (with Trả), a month calendar of upcoming events and the
+event list (tap a day to filter). Secondary use cases (bills list, member tree, invites, payment
+details, sign-out) live in **Me**.
 
 ### Decisions (locked)
 
@@ -55,7 +58,9 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 
 ### B. Gatherings
 - **B1** Host creates an event: title, date + start time, location; optional capacity, activity (free text,
-  default "Cầu lông") and notes. *1 form, fits one phone screen.*
+  default "Cầu lông") and notes, and "repeat weekly" for 4 / 8 / 12 weeks, which creates that many
+  independent copies, each +7 days (no series: each copy is edited or cancelled on its own). *1 form, fits one
+  phone screen.*
 - **B2** "Repeat" duplicates an event shifted +7 days, RSVPs empty. *1 tap.*
 - **B3** Member taps **Join** / **Leave**. *1 tap.* Join is the only RSVP action: no maybe/decline, no confirm dialog.
 - **B4** If your units (1 + guests) don't fit the remaining capacity, Join puts you on the waitlist.
