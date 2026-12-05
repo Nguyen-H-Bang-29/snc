@@ -219,3 +219,57 @@ def test_0003_drops_bill_creator_and_round_trips(scratch_db_url: str) -> None:
             assert str(creator.scalar_one()) == _R
     finally:
         eng.dispose()
+
+
+def test_0004_drops_deferred_event_fields_and_round_trips(scratch_db_url: str) -> None:
+    """v0.7: ends_at, rsvp_cutoff and late_leave go; downgrade restores the columns empty."""
+    cfg = alembic_config(scratch_db_url)
+    command.upgrade(cfg, "0003")
+    eng = create_engine(scratch_db_url)
+    columns = text(
+        "SELECT table_name || '.' || column_name FROM information_schema.columns"
+        " WHERE (table_name, column_name) IN"
+        " (('events', 'ends_at'), ('events', 'rsvp_cutoff'), ('rsvps', 'late_leave'))"
+        " ORDER BY 1"
+    )
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, display_name, email, path)"
+                    " VALUES (:r, 'R', 'r@x.co', 'u1')"
+                ),
+                {"r": _R},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, host_id, title, activity, starts_at, ends_at,"
+                    " location, rsvp_cutoff) VALUES (:e, :r, 'T', 'A', now(), now() + interval"
+                    " '2 hours', 'L', now() - interval '1 hour')"
+                ),
+                {"e": _B, "r": _R},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO rsvps (event_id, user_id, status, late_leave, left_at)"
+                    " VALUES (:e, :r, 'left', true, now())"
+                ),
+                {"e": _B, "r": _R},
+            )
+
+        command.upgrade(cfg, "0004")
+        with eng.connect() as conn:
+            assert conn.execute(columns).all() == []
+            assert conn.execute(text("SELECT count(*) FROM rsvps")).scalar_one() == 1
+
+        command.downgrade(cfg, "0003")
+        with eng.connect() as conn:
+            assert [r[0] for r in conn.execute(columns)] == [
+                "events.ends_at",
+                "events.rsvp_cutoff",
+                "rsvps.late_leave",
+            ]
+            late = conn.execute(text("SELECT late_leave FROM rsvps")).scalar_one()
+            assert late is False
+    finally:
+        eng.dispose()

@@ -31,7 +31,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="SNC API",
-        version="0.6.0",
+        version="0.8.0",
         lifespan=lifespan,
         # Never Starlette's debug mode, even when cfg.debug: it replaces our 500 problem+json
         # with an HTML traceback page, which breaks the contract the SPA parses. Tracebacks

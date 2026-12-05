@@ -76,18 +76,37 @@ class TestEventCreate:
                 '{"title": "T", "starts_at": "2026-12-06T19:00:00", "location": "Sân A"}'
             )
 
-    def test_ends_before_start_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="ends_at"):
+    @pytest.mark.parametrize("field", ["ends_at", "rsvp_cutoff"])
+    def test_deferred_time_fields_are_unknown(self, field: str) -> None:
+        """v0.7 defers end time and RSVP cutoff, so they are rejected like any unknown field."""
+        with pytest.raises(ValidationError, match=field):
             EventCreate.model_validate_json(
                 '{"title": "T", "location": "L", "starts_at": "2026-12-06T19:00:00+07:00",'
-                ' "ends_at": "2026-12-06T18:00:00+07:00"}'
+                f' "{field}": "2026-12-06T18:00:00+07:00"}}'
             )
 
-    def test_cutoff_after_start_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="rsvp_cutoff"):
+    def test_repeat_weeks_defaults_to_none(self) -> None:
+        ev = EventCreate.model_validate_json(
+            '{"title": "T", "starts_at": "2026-12-06T19:00:00+07:00", "location": "L"}'
+        )
+
+        assert ev.repeat_weeks == 0
+
+    @pytest.mark.parametrize("weeks", [4, 8, 12])
+    def test_repeat_weeks_accepts_offered_choices(self, weeks: int) -> None:
+        ev = EventCreate.model_validate_json(
+            '{"title": "T", "starts_at": "2026-12-06T19:00:00+07:00", "location": "L",'
+            f' "repeat_weeks": {weeks}}}'
+        )
+
+        assert ev.repeat_weeks == weeks
+
+    @pytest.mark.parametrize("weeks", ["1", "-4", "13", '"4"'])
+    def test_repeat_weeks_rejects_other_values(self, weeks: str) -> None:
+        with pytest.raises(ValidationError, match="repeat_weeks"):
             EventCreate.model_validate_json(
-                '{"title": "T", "location": "L", "starts_at": "2026-12-06T19:00:00+07:00",'
-                ' "rsvp_cutoff": "2026-12-06T19:00:01+07:00"}'
+                '{"title": "T", "starts_at": "2026-12-06T19:00:00+07:00", "location": "L",'
+                f' "repeat_weeks": {weeks}}}'
             )
 
 
@@ -111,6 +130,11 @@ class TestPatches:
 
         assert patch.capacity is None
 
+    def test_event_patch_cannot_repeat(self) -> None:
+        """Copies are made only on create; a patch edits one event (no series, SPEC B1)."""
+        with pytest.raises(ValidationError, match="repeat_weeks"):
+            EventPatch.model_validate_json('{"repeat_weeks": 4}')
+
     def test_event_patch_title_cannot_be_null(self) -> None:
         with pytest.raises(ValidationError, match="title"):
             EventPatch.model_validate_json('{"title": null}')
@@ -123,7 +147,6 @@ def test_timestamps_serialize_as_utc() -> None:
         units=1,
         status="going",
         joined_at=datetime(2026, 12, 6, 19, 0, tzinfo=ICT),
-        late_leave=False,
         left_at=None,
     )
 
