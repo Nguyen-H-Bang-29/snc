@@ -1,7 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.5** (2026-12-05: static QR image as fallback to VietQR; bills list = mine + show-settled;
-v0.4.x: member-visible tree, subtree management, peer invites, 5xx problem responses).
+Status: **draft v0.6** (2026-12-05: bill creator = creditor, payment method required up front;
+v0.5: static QR fallback to VietQR, bills list = mine + show-settled; v0.4.x: member-visible tree, subtree management, peer invites, 5xx problem responses).
 This file and `docs/openapi.yaml` are the contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
 
 ## 1. Product
@@ -19,6 +19,7 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 | Topic | Decision |
 |---|---|
 | Hosting rights | Any active member can host events and create bills. |
+| Bill creditor | The creator is always the creditor: you only bill for money owed to you. Creating a bill requires a payment method (bank account or QR image); you cannot remove your last one while you are the creditor of an open bill. |
 | Guests | No guest accounts. Guests are "+N" on a member's RSVP; that member owns their share. |
 | Tree visibility | Every active member sees the whole tree (names; emails are root-only). |
 | Cutting | Any active member may cut/uncut nodes in their **strict subtree** (root: everyone else). Cutting a member cuts their **whole branch**. Reversible (uncut restores the branch). |
@@ -64,20 +65,22 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 - **B7** Share button produces text with link, time, place, roster, open spots.
 - **B8** Download `.ics` for an event.
 - **B9** Host edits or cancels an event; cancelled events stay visible, marked.
-- **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests.
+- **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests;
+  the host is the creditor.
 
 ### C. Bills
-- **C1** Creator makes a bill: title, total (VND), creditor (default: me), participants, split
-  (`equal` by units | `exact` amounts), optional link to an event. Standalone bills are first-class.
+- **C1** Member makes a bill for money owed to them (creator = creditor): title, total (VND), participants, split
+  (`equal` by units | `exact` amounts), optional link to an event. Standalone bills are first-class. Without a
+  payment method the form is replaced by a prompt to add one (§4).
 - **C2** Debtor opens the bill → sees own amount + the creditor's QR (VietQR with amount and memo prefilled, or
   the static image with amount and memo to copy) → pays in their app → taps **Đã trả**. *2 taps.*
 - **C3** Creditor can mark any share paid/unpaid too (cash, or correcting a mistake).
 - **C4** Bill page shows per-share status and a full history timeline (who did what, when).
 - **C5** Home: total *you owe* and *you're owed*, listing open shares.
 - **C6** Creditor taps **Nhắc** → share text listing unpaid people and amounts.
-- **C7** Creator/creditor can edit a bill only while **no share is paid**; otherwise void and recreate.
+- **C7** The creditor can edit a bill only while **no share is paid**; otherwise void and recreate.
   Voiding is logged and keeps the bill readable.
-- **C8** Bills list of *my* bills (creator, creditor or debtor), open ones by default; one "show settled"
+- **C8** Bills list of *my* bills (creditor or debtor), open ones by default; one "show settled"
   checkbox adds settled and voided bills. A create-bill button sits on the list.
 
 ## 4. Domain rules & invariants
@@ -136,8 +139,11 @@ Frontend renders the payload string as a QR. Bank list is a static JSON snapshot
 **Static QR.** A member may upload one QR image (`image/png` or `image/jpeg`, ≤ 1 MiB, type checked by magic
 bytes, never by name). The server re-encodes it to strip metadata (EXIF location etc.) and serves it with its
 own content type and `X-Content-Type-Options: nosniff`. **Payment method resolution** per share: creditor has a
-bank account → `vietqr`; else has an image → `image` (same memo, shown for copying; amount shown for typing);
-else 409 `creditor_no_payment`.
+bank account → `vietqr`; else has an image → `image` (same memo, shown for copying; amount shown for typing).
+**Invariant:** the creditor of every open bill has a payment method. `POST /bills` returns 409
+`creditor_no_payment` when the caller has neither; removing one's last method (`PATCH /me {bank: null}` with no
+image, or `DELETE /me/pay-qr` with no bank) returns 409 `payment_method_in_use` while they are the creditor of
+an open bill.
 
 **Time.** Store `timestamptz` (UTC). Display `Asia/Ho_Chi_Minh`.
 
@@ -156,7 +162,7 @@ events(id uuid pk, host_id fk, title, activity, starts_at, ends_at null, locatio
        rsvp_cutoff null, notes, cancelled_at null, created_at, updated_at)
 rsvps(event_id fk, user_id fk, guests int ≥0, status going|waitlist|left, joined_at,
       late_leave bool default false, left_at null, pk(event_id,user_id))
-bills(id uuid pk, no serial unique, title, event_id fk null, creditor_id fk, created_by fk,
+bills(id uuid pk, no serial unique, title, event_id fk null, creditor_id fk,
       total_vnd bigint >0, split equal|exact, creditor_residue_vnd bigint, voided_at null, created_at)
 bill_shares(bill_id fk, debtor_id fk, units int ≥1, amount_vnd bigint ≥0, status unpaid|paid,
             status_set_by fk null, status_set_at null, pk(bill_id,debtor_id))

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.5.0
+  version: 0.6.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -166,6 +166,7 @@ paths:
       tags: [me]
       operationId: updateMe
       summary: Update display name and/or receiving bank account
+      description: 'bank: null is refused (409 payment_method_in_use) if it is your last payment method and you are the creditor of an open bill.'
       requestBody:
         required: true
         content:
@@ -178,6 +179,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -215,9 +217,11 @@ paths:
       tags: [me]
       operationId: deletePayQr
       summary: Remove my static QR image. Idempotent.
+      description: Refused (409 payment_method_in_use) if it is your last payment method and you are the creditor of an open bill.
       responses:
         '204': { description: Removed. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
@@ -603,7 +607,7 @@ paths:
     get:
       tags: [bills]
       operationId: listBills
-      summary: My bills (creator, creditor or debtor), newest first
+      summary: My bills (creditor or debtor), newest first
       description: |
         Open bills (not voided, some share unpaid) by default. include_settled=true adds settled
         (all shares paid) and voided bills. Any bill stays readable by id (getBill).
@@ -626,7 +630,8 @@ paths:
     post:
       tags: [bills]
       operationId: createBill
-      summary: Create a bill (standalone or from an event)
+      summary: Create a bill (standalone or from an event); the caller is the creditor
+      description: 409 creditor_no_payment if the caller has neither a bank account nor a pay-qr image.
       requestBody:
         required: true
         content:
@@ -641,6 +646,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Bill' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -687,7 +693,7 @@ paths:
     put:
       tags: [bills]
       operationId: replaceBill
-      summary: Replace the bill's draft fields. Creator or creditor only.
+      summary: Replace the bill's draft fields. Creditor only.
       description: |
         Allowed only while no debtor share is paid (the creditor's own share is always paid and does
         not count); otherwise 409 bill_locked, so void and recreate. Recomputes shares; logs edited
@@ -715,7 +721,7 @@ paths:
     post:
       tags: [bills]
       operationId: voidBill
-      summary: Void (stays readable, excluded from balances). Creator or creditor only.
+      summary: Void (stays readable, excluded from balances). Creditor only.
       parameters:
         - $ref: '#/components/parameters/Id'
       requestBody:
@@ -879,7 +885,7 @@ components:
     Conflict:
       description: |
         State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
-        bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment.
+        bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -976,6 +982,7 @@ components:
         - bill_voided
         - creditor_share_immutable
         - creditor_no_payment
+        - payment_method_in_use
         - not_share_party
         - internal_error
         - service_unavailable
@@ -1288,8 +1295,9 @@ components:
       additionalProperties: false
       description: |
         Rules (422 if broken): participants are unique, active users, and include at least one
-        non-creditor. equal ignores amount_vnd; exact requires amount_vnd on every participant with
-        sum = total_vnd. Include the creditor in participants for them to bear a share (SPEC §4).
+        non-creditor. The caller is always the creditor. equal ignores amount_vnd; exact requires
+        amount_vnd on every participant with sum = total_vnd. Include the caller in participants for
+        them to bear a share (SPEC §4).
         event_id must refer to an existing event.
       required: [title, total_vnd, split, participants]
       properties:
@@ -1297,9 +1305,6 @@ components:
         total_vnd:
           allOf: [{ $ref: '#/components/schemas/Vnd' }]
           minimum: 1
-        creditor_id:
-          allOf: [{ $ref: '#/components/schemas/Uuid' }]
-          description: Defaults to the caller.
         event_id:
           oneOf:
             - $ref: '#/components/schemas/Uuid'
@@ -1403,10 +1408,9 @@ components:
       allOf:
         - $ref: '#/components/schemas/BillSummary'
         - type: object
-          required: [split, created_by, event, creditor_residue_vnd, voided_at, editable, shares, log]
+          required: [split, event, creditor_residue_vnd, voided_at, editable, shares, log]
           properties:
             split: { $ref: '#/components/schemas/SplitMode' }
-            created_by: { $ref: '#/components/schemas/UserRef' }
             event:
               oneOf:
                 - $ref: '#/components/schemas/BillEventRef'
@@ -1418,7 +1422,7 @@ components:
                 - type: 'null'
             editable:
               type: boolean
-              description: Caller is creator or creditor, bill not voided, and no debtor share paid.
+              description: Caller is the creditor, bill not voided, and no debtor share paid.
             shares:
               type: array
               items: { $ref: '#/components/schemas/Share' }
