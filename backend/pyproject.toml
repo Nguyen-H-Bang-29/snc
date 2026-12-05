@@ -1,0 +1,80 @@
+[project]
+name = "snc"
+version = "0.1.0"
+description = "SNC API: invite-only gatherings and bill splitting."
+authors = [
+    { name = "Bang", email = "bangnh020900@gmail.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.165.1",
+    "psycopg[binary]>=3.3.9",
+    "pydantic[email]>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "uvicorn[standard]>=0.55.0",
+    "authlib>=1.9.11",
+    "httpx>=0.29.0",
+    "aiosmtplib>=5.1.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.7,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "aiosmtpd>=1.4.6",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pyyaml>=6.0.4",
+    "ruff>=0.17.6",
+    "testcontainers[postgres]>=4.15.0",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF", "ASYNC", "S", "PT", "PL", "FAST"]
+ignore = [
+  "PLR0913",  # FastAPI handlers legitimately take many dependencies
+  "PLR2004",  # magic values are fine in tests and status codes
+  "PLR0917",  # ditto, positional params on handlers
+]
+# No "TC" (flake8-type-checking): FastAPI/Pydantic/SQLAlchemy resolve annotations at runtime,
+# so moving imports under TYPE_CHECKING breaks dependency injection and model building.
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"migrations/**" = ["N999"]
+
+[tool.pyright]
+include = ["src", "tests", "migrations"]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = ["db: needs Docker (testcontainers Postgres)"]
+filterwarnings = [
+  "error",
+  # Inside FastAPI's own telemetry shim; not actionable here.
+  "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["snc"]
+branch = true

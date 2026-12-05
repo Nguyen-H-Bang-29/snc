@@ -1,0 +1,46 @@
+"""Runtime configuration, read from the environment (prefix ``SNC_``) or ``.env``."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Final
+
+from pydantic import Field, PostgresDsn, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+SESSION_COOKIE: Final = "__Host-snc_session"
+SESSION_TTL_SECONDS: Final = 30 * 24 * 3600  # SPEC §3 A3: 30-day sliding
+INVITE_TTL_SECONDS: Final = 7 * 24 * 3600  # SPEC §3 A1
+API_PREFIX: Final = "/api"
+
+
+class Settings(BaseSettings):
+    """Application settings. Secrets are ``SecretStr`` so they never appear in reprs/logs."""
+
+    model_config = SettingsConfigDict(env_prefix="SNC_", env_file=".env", extra="ignore")
+
+    database_url: PostgresDsn = Field(
+        description="SQLAlchemy URL, driver must be psycopg (postgresql+psycopg://...).",
+    )
+    public_base_url: str = Field(
+        default="http://localhost:5173",
+        description="Absolute origin of the SPA; used to build invite links and OIDC redirects.",
+    )
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    smtp_url: SecretStr = Field(
+        description=(
+            "smtp(s)://user:pass@host[:port][?tls=off]; TLS policy in snc.mail.smtp. "
+            "Required: there is no log-the-code fallback, so OTPs can never leak into logs."
+        ),
+    )
+    mail_from: str = Field(description="From header, e.g. 'SNC <no-reply@example.com>'.")
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    smtp_attempts: int = Field(default=2, ge=1, le=5)
+    debug: bool = False
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Process-wide settings singleton (override via FastAPI dependency_overrides in tests)."""
+    return Settings()  # pyright: ignore[reportCallIssue]  # fields are populated from env
