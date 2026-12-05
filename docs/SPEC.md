@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.4** (2026-12-05: tree visible to all members, subtree management, peer invites).
+Status: **draft v0.4.1** (2026-12-05: tree visible to all members, subtree management, peer invites;
+5xx problem responses).
 This file and `docs/openapi.yaml` are the contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
 
 ## 1. Product
@@ -97,6 +98,10 @@ Every authenticated request checks `active(user)` — revocation is immediate. N
 **OTP.** 6 digits, stored hashed, 10 min TTL, max 5 attempts, ≤ 5 sends/email/hour and per-IP limit.
 OTP and Google login only succeed for an existing active user **or** with a valid invite token.
 Google: require `email_verified = true`; bind `google_sub` on first login.
+Delivery failure: if the mail relay fails *transiently* while sending a code, `otp/request` returns 503
+`email_unavailable` with `Retry-After` (the OTP row is not kept, so the send budget is not consumed). This can
+reveal that an email has an account, but only during a relay outage: accepted trade-off for a ~40-person circle.
+A *permanent* rejection (e.g. 550 unknown mailbox) still returns 204 and is logged, so it never leaks existence.
 
 **Money.** Integer VND (`bigint`), never floats. Units: member share = 1 + guests (event-derived) or 1.
 `equal` split uses the **largest-remainder method** at 1,000 ₫ granularity: floor each share to
@@ -171,7 +176,9 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 
 Share text (B7) and reminder text (C6) are composed client-side from API data; no endpoint.
 
-Errors: RFC 9457 `application/problem+json` with a machine-readable `code`; validation (schema or domain) is 422. Mutations require `Content-Type: application/json`
+Errors: RFC 9457 `application/problem+json` with a machine-readable `code`; validation (schema or domain) is 422.
+Any operation may return 500 `internal_error` (unexpected failure; no internals in the body) and 503
+`service_unavailable` (e.g. database unreachable) with `Retry-After`; `otp/request` adds 503 `email_unavailable` (§4). Mutations require `Content-Type: application/json`
 (+ SameSite=Lax cookie) as CSRF defence; no CORS (same origin).
 
 ## 7. Stack & layout

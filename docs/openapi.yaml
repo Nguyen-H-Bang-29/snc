@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.4.0
+  version: 0.4.1
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -15,6 +15,7 @@ info:
     - CSRF: every mutation (POST/PUT/PATCH/DELETE) must send Content-Type: application/json,
       even with an empty body ({}); otherwise 415.
     - Errors: RFC 9457 application/problem+json with a machine-readable code (see Problem).
+      Every operation may also return 500 internal_error and 503 service_unavailable (listed on each).
     - Money: integer VND (int64), never fractional. Amounts are below 2^53, so they are safe as
       JSON numbers.
     - Time: RFC 3339 date-time with offset, emitted in UTC. Clients display Asia/Ho_Chi_Minh.
@@ -56,6 +57,14 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: 'Mail relay temporarily failing (code: email_unavailable) or another dependency down (code: service_unavailable).'
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /auth/otp/verify:
     post:
       tags: [auth]
@@ -87,6 +96,8 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/google/start:
     get:
       tags: [auth]
@@ -101,6 +112,8 @@ paths:
           schema: { type: string }
       responses:
         '302': { description: Redirect to Google. }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/google/callback:
     get:
       tags: [auth]
@@ -120,6 +133,8 @@ paths:
           description: Redirect into the SPA; sets the session cookie on success.
           headers:
             Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/logout:
     post:
       tags: [auth]
@@ -128,6 +143,8 @@ paths:
       responses:
         '204': { description: Session deleted; cookie cleared. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- me
   /me:
@@ -142,6 +159,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     patch:
       tags: [me]
       operationId: updateMe
@@ -160,6 +179,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- invites
   /invites:
@@ -176,6 +197,8 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Invite' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags: [invites]
       operationId: createInvite
@@ -196,6 +219,8 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /invites/{id}:
     delete:
       tags: [invites]
@@ -208,6 +233,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /invites/lookup/{token}:
     get:
       tags: [invites]
@@ -227,6 +254,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvitePublic' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- tree
   /tree:
@@ -243,6 +272,8 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/TreeNode' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /users/{id}:
     patch:
       tags: [tree]
@@ -266,6 +297,8 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /users/{id}/cut:
     post:
       tags: [tree]
@@ -279,6 +312,8 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /users/{id}/uncut:
     post:
       tags: [tree]
@@ -291,6 +326,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- users directory
   /users:
@@ -307,6 +344,8 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/UserRef' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- events
   /events:
@@ -331,6 +370,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EventPage' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags: [events]
       operationId: createEvent
@@ -351,6 +392,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /events/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -366,6 +409,8 @@ paths:
               schema: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     patch:
       tags: [events]
       operationId: updateEvent
@@ -390,6 +435,8 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /events/{id}/cancel:
     post:
       tags: [events]
@@ -406,6 +453,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /events/{id}/repeat:
     post:
       tags: [events]
@@ -424,6 +473,8 @@ paths:
               schema: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /events/{id}/ics:
     get:
       tags: [events]
@@ -439,6 +490,8 @@ paths:
               schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /events/{id}/rsvp:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -467,6 +520,8 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       tags: [events]
       operationId: leaveEvent
@@ -480,6 +535,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- bills
   /bills:
@@ -509,6 +566,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BillPage' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags: [bills]
       operationId: createBill
@@ -529,6 +588,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /bills/preview:
     post:
       tags: [bills]
@@ -549,6 +610,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /bills/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -564,6 +627,8 @@ paths:
               schema: { $ref: '#/components/schemas/Bill' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     put:
       tags: [bills]
       operationId: replaceBill
@@ -589,6 +654,8 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /bills/{id}/void:
     post:
       tags: [bills]
@@ -612,6 +679,8 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /bills/{id}/shares/{debtor_id}/status:
     put:
       tags: [bills]
@@ -640,6 +709,8 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /bills/{id}/shares/{debtor_id}/vietqr:
     get:
       tags: [bills]
@@ -658,6 +729,8 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------- home / reference
   /balances:
@@ -672,6 +745,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Balances' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /banks:
     get:
       tags: [reference]
@@ -687,6 +762,8 @@ paths:
                 items: { $ref: '#/components/schemas/Bank' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
 
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 components:
   securitySchemes:
     session:
@@ -761,6 +838,18 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    InternalError:
+      description: 'Unexpected server failure (code: internal_error). The body carries no internals.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ServiceUnavailable:
+      description: 'A dependency is temporarily unavailable (code: service_unavailable). Retry after the header value.'
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     RateLimited:
       description: 'Too many requests (code: rate_limited).'
       headers:
@@ -827,6 +916,9 @@ components:
         - creditor_share_immutable
         - creditor_no_bank
         - not_share_party
+        - internal_error
+        - service_unavailable
+        - email_unavailable
     FieldError:
       type: object
       required: [loc, msg]
