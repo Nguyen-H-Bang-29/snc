@@ -1,4 +1,7 @@
-"""Bills, shares, balances, VietQR, banks (openapi.yaml tags: bills, reference)."""
+"""Bills, shares, balances, share payment (VietQR / static QR), banks.
+
+openapi.yaml tags: bills, reference.
+"""
 
 from __future__ import annotations
 
@@ -22,12 +25,12 @@ class Participant(RequestModel):
 
 
 class BillDraft(RequestModel):
-    """Shape-level rules only. DB-dependent rules (active users, event exists) live in the
-    service; both surface as 422 validation_failed (SPEC §6)."""
+    """The caller is always the creditor (SPEC v0.6). Shape-level rules only. DB-dependent
+    rules (active users, event exists) live in the service; both surface as 422
+    validation_failed (SPEC §6)."""
 
     title: Annotated[str, Field(min_length=1, max_length=100)]
     total_vnd: Annotated[Vnd, Field(ge=1)]
-    creditor_id: UUID | None = None
     event_id: UUID | None = None
     split: SplitMode
     participants: Annotated[list[Participant], Field(min_length=1, max_length=100)]
@@ -98,7 +101,6 @@ class BillSummary(ResponseModel):
 
 class Bill(BillSummary):
     split: SplitMode
-    created_by: UserRef
     event: BillEventRef | None
     creditor_residue_vnd: Vnd
     voided_at: Timestamp | None
@@ -123,12 +125,33 @@ class Bank(ResponseModel):
 
 
 class VietQr(ResponseModel):
+    """EMVCo MPM payload with amount, memo and CRC; amount and memo live on ``SharePayment``."""
+
     payload: str
-    amount_vnd: Vnd
     bank: Bank
     account_no: str
     account_name: str
+
+
+PaymentMethod = Literal["vietqr", "image"]
+
+
+class SharePayment(ResponseModel):
+    """How to pay one share (SPEC §4 payment method resolution: bank account wins over image)."""
+
+    method: PaymentMethod
+    amount_vnd: Vnd
     memo: Annotated[str, Field(max_length=25)]
+    vietqr: VietQr | None
+    image_url: str | None
+
+    @model_validator(mode="after")
+    def _one_method(self) -> Self:
+        if (self.method == "vietqr") != (self.vietqr is not None):
+            raise ValueError("vietqr is set iff method = vietqr")
+        if (self.method == "image") != (self.image_url is not None):
+            raise ValueError("image_url is set iff method = image")
+        return self
 
 
 class OpenShare(ResponseModel):

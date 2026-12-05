@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from snc.schemas.bills import BillDraft
+from snc.schemas.bills import Bank, BillDraft, SharePayment, VietQr
 from snc.schemas.common import UserRef
 from snc.schemas.events import EventCreate, EventPatch, Rsvp
 from snc.schemas.identity import MePatch
@@ -32,6 +32,11 @@ class TestBillDraft:
         draft = BillDraft.model_validate_json(_draft())
 
         assert [p.units for p in draft.participants] == [1, 1]
+
+    def test_creditor_is_not_choosable(self) -> None:
+        """v0.6: the caller is always the creditor, so creditor_id is an unknown field."""
+        with pytest.raises(ValidationError, match="creditor_id"):
+            BillDraft.model_validate_json(_draft(creditor_id=str(uuid4())))
 
     def test_duplicate_participants_rejected(self) -> None:
         uid = str(uuid4())
@@ -126,3 +131,38 @@ def test_timestamps_serialize_as_utc() -> None:
 
     assert dumped["joined_at"] == "2026-12-06T12:00:00+00:00"
     assert datetime.fromisoformat(dumped["joined_at"]).tzinfo == UTC
+
+
+class TestSharePayment:
+    _QR = VietQr(
+        payload="000201",
+        bank=Bank(bin="970436", code="VCB", short_name="Vietcombank", name="Vietcombank"),
+        account_no="0123",
+        account_name="NGUYEN VAN A",
+    )
+
+    def test_vietqr_method_carries_payload_only(self) -> None:
+        p = SharePayment(
+            method="vietqr", amount_vnd=50_000, memo="SNC B1 AN", vietqr=self._QR, image_url=None
+        )
+
+        assert p.vietqr is not None
+        assert p.image_url is None
+
+    @pytest.mark.parametrize(
+        ("method", "with_qr", "image_url"),
+        [("vietqr", False, None), ("image", True, "/api/users/x/pay-qr"), ("image", False, None)],
+    )
+    def test_method_and_fields_must_agree(
+        self, method: str, with_qr: bool, image_url: str | None
+    ) -> None:
+        with pytest.raises(ValidationError, match="iff"):
+            SharePayment.model_validate(
+                {
+                    "method": method,
+                    "amount_vnd": 1000,
+                    "memo": "SNC B1",
+                    "vietqr": self._QR if with_qr else None,
+                    "image_url": image_url,
+                }
+            )

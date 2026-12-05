@@ -40,6 +40,7 @@ class Me(ResponseModel):
     is_root: bool
     can_invite: bool
     bank: BankAccount | None
+    has_pay_qr: bool
     created_at: Timestamp
 
 

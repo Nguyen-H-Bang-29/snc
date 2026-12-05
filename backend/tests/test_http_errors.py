@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from httpx import AsyncClient
 
 PROBLEM = "application/problem+json"
@@ -42,6 +43,34 @@ async def test_json_with_charset_passes_guard(client: AsyncClient) -> None:
     )
 
     assert resp.status_code == 401  # reached the auth gate
+
+
+@pytest.mark.parametrize("media_type", ["image/png", "image/jpeg", "IMAGE/PNG"])
+async def test_pay_qr_upload_accepts_image_types(client: AsyncClient, media_type: str) -> None:
+    resp = await client.put(
+        "/api/me/pay-qr", content=b"\x89PNG", headers={"content-type": media_type}
+    )
+
+    assert resp.status_code == 401  # passed the guard, reached the auth gate
+
+
+@pytest.mark.parametrize("media_type", ["image/gif", "text/plain", "multipart/form-data"])
+async def test_pay_qr_upload_rejects_other_types(client: AsyncClient, media_type: str) -> None:
+    resp = await client.put("/api/me/pay-qr", content=b"x", headers={"content-type": media_type})
+
+    assert resp.status_code == 415
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("DELETE", "/api/me/pay-qr"), ("PATCH", "/api/me"), ("PUT", "/api/me/pay-qr/x")],
+)
+async def test_image_exception_is_scoped_to_pay_qr_put(
+    client: AsyncClient, method: str, path: str
+) -> None:
+    resp = await client.request(method, path, content=b"x", headers={"content-type": "image/png"})
+
+    assert resp.status_code == 415
 
 
 async def test_safe_methods_skip_the_guard(client: AsyncClient) -> None:
