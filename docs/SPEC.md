@@ -1,6 +1,6 @@
 # SNC — Master Spec
 
-Status: **draft v0.2** (requirements round, 2026-12-05). This file and `docs/openapi.yaml` (next) are the
+Status: **draft v0.3** (requirements round, 2026-12-05). This file and `docs/openapi.yaml` are the
 contract between the `backend` and `frontend` worktrees. **Edit only on `main`**; worktrees rebase onto it.
 
 ## 1. Product
@@ -79,7 +79,7 @@ Design principle: every primary action is ≤ 2 taps from home. Home shows *upco
 and delete sessions of its subtree (`path <@ node.path`). Subtree queries use a GiST index on `path`.
 Root cannot be cut.
 
-**Sessions.** Opaque random token in an `HttpOnly; Secure; SameSite=Lax` cookie; DB stores SHA-256 of it.
+**Sessions.** Opaque random token in cookie `__Host-snc_session` (`HttpOnly; Secure; SameSite=Lax; Path=/`); DB stores SHA-256 of it.
 Every authenticated request checks `active(user)` — revocation is immediate. No JWTs.
 
 **OTP.** 6 digits, stored hashed, 10 min TTL, max 5 attempts, ≤ 5 sends/email/hour and per-IP limit.
@@ -90,7 +90,7 @@ Google: require `email_verified = true`; bind `google_sub` on first login.
 `equal` split uses the **largest-remainder method** at 1,000 ₫ granularity: floor each share to
 1,000 ₫, then distribute the remaining 1,000 ₫ chunks to the largest fractional remainders
 (ties → earliest participant); any sub-1,000 ₫ residue is absorbed by the creditor. Invariant:
-`Σ shares + creditor_residue = total`. `exact` split must sum to total exactly (400 otherwise).
+`Σ shares + creditor_residue = total`. `exact` split must sum to total exactly (422 otherwise).
 The creditor is a participant only if selected (selected by default; in event prefill iff they
 went). If selected, their units count in the split and their share is recorded `paid` from creation;
 if not, the total is split among the other participants only.
@@ -143,20 +143,23 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `POST /auth/otp/request` · `POST /auth/otp/verify` | Email OTP (verify accepts optional `invite_token`) |
 | `GET /auth/google/start?invite=` · `GET /auth/google/callback` | Google OIDC |
 | `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
-| `GET /invites/{token}` | Public: inviter name, validity |
+| `GET /invites/lookup/{token}` | Public: inviter name, validity |
 | `POST /invites` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
 | `GET /tree` · `POST /users/{id}/cut` · `POST /users/{id}/uncut` · `PATCH /users/{id}` | Root only |
+| `GET /users` | Active members (creditor / participant pickers) |
 | `GET /events?scope=upcoming\|past` · `POST /events` · `GET/PATCH /events/{id}` | Events |
-| `POST /events/{id}/cancel` · `POST /events/{id}/repeat` · `GET /events/{id}.ics` | Event actions |
+| `POST /events/{id}/cancel` · `POST /events/{id}/repeat` · `GET /events/{id}/ics` | Event actions |
 | `PUT /events/{id}/rsvp` `{guests}` · `DELETE /events/{id}/rsvp` | Join/update/leave |
-| `GET /bills?status=&mine=` · `POST /bills` · `GET/PATCH /bills/{id}` · `POST /bills/{id}/void` | Bills |
+| `GET /bills?status=&mine=` · `POST /bills` · `GET/PUT /bills/{id}` · `POST /bills/{id}/void` | Bills (PUT = full draft replacement) |
 | `POST /bills/preview` | Compute split without saving (form live preview; no bill exists yet) |
 | `PUT /bills/{id}/shares/{debtor_id}/status` `{status}` | Mark paid/unpaid |
 | `GET /bills/{id}/shares/{debtor_id}/vietqr` | EMVCo payload string |
 | `GET /balances` | Home: owe / owed |
 | `GET /banks` | NAPAS BIN list |
 
-Errors: RFC 9457 `application/problem+json`. Mutations require `Content-Type: application/json`
+Share text (B7) and reminder text (C6) are composed client-side from API data; no endpoint.
+
+Errors: RFC 9457 `application/problem+json` with a machine-readable `code`; validation (schema or domain) is 422. Mutations require `Content-Type: application/json`
 (+ SameSite=Lax cookie) as CSRF defence; no CORS (same origin).
 
 ## 7. Stack & layout

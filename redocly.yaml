@@ -1,0 +1,7 @@
+extends:
+  - recommended
+apis:
+  snc:
+    root: docs/openapi.yaml
+rules:
+  info-license: off # private app, never published

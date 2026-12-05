@@ -1,0 +1,1316 @@
+openapi: 3.1.0
+info:
+  title: SNC API
+  version: 0.3.0
+  summary: Private gatherings + bill-splitting app for an invite-only circle.
+  description: |
+    Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
+    this file fixes the wire format. Edit only on main.
+
+    Conventions
+    - Base path /api, same origin as the SPA, no CORS.
+    - Auth: opaque session token in cookie __Host-snc_session (HttpOnly; Secure; SameSite=Lax;
+      Path=/; 30-day sliding). Every authenticated request checks invite-tree activeness;
+      a cut user gets 401.
+    - CSRF: every mutation (POST/PUT/PATCH/DELETE) must send Content-Type: application/json,
+      even with an empty body ({}); otherwise 415.
+    - Errors: RFC 9457 application/problem+json with a machine-readable code (see Problem).
+    - Money: integer VND (int64), never fractional. Amounts are below 2^53, so they are safe as
+      JSON numbers.
+    - Time: RFC 3339 date-time with offset, emitted in UTC. Clients display Asia/Ho_Chi_Minh.
+    - IDs: UUID strings, except Bill.no (a human-facing integer).
+    - Lists: keyset pagination, ?cursor=<opaque>&limit=<1..100>, response { items, next_cursor }.
+servers:
+  - url: /api
+security:
+  - session: []
+tags:
+  - { name: auth, description: "Email OTP and Google OIDC sign-in, sessions." }
+  - { name: me, description: "Own profile and receiving bank account." }
+  - { name: invites, description: "Single-use invite links." }
+  - { name: tree, description: "Invite-tree administration (root only)." }
+  - { name: users, description: "Member directory." }
+  - { name: events, description: "Gatherings and RSVPs." }
+  - { name: bills, description: "Bills, shares, payment status, balances." }
+  - { name: reference, description: "Static reference data." }
+
+paths:
+  # ---------------------------------------------------------------- auth
+  /auth/otp/request:
+    post:
+      tags: [auth]
+      operationId: requestOtp
+      summary: Send a 6-digit login code by email
+      description: |
+        Always 204 if the request is well-formed and not rate-limited, so the response does not reveal
+        whether the email exists. A code is sent only if the email belongs to an active user or
+        invite_token is a valid, unredeemed invite.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpRequest' }
+      responses:
+        '204': { description: Accepted (a code may or may not have been sent). }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/otp/verify:
+    post:
+      tags: [auth]
+      operationId: verifyOtp
+      summary: Exchange a login code for a session
+      description: |
+        On success sets the session cookie. If the email has no account and invite_token is valid,
+        creates the user under the inviter, redeems the invite, and returns is_new = true; the client
+        then shows the confirm-display-name step (PATCH /me).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerify' }
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400':
+          description: 'Wrong, expired, or exhausted code (code: otp_invalid), or no account and no valid invite (code: invite_invalid).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/google/start:
+    get:
+      tags: [auth]
+      operationId: googleStart
+      summary: Begin Google OIDC (browser navigation, not fetch)
+      security: []
+      parameters:
+        - name: invite
+          in: query
+          required: false
+          description: Invite token, carried through OIDC state.
+          schema: { type: string }
+      responses:
+        '302': { description: Redirect to Google. }
+  /auth/google/callback:
+    get:
+      tags: [auth]
+      operationId: googleCallback
+      summary: OIDC redirect target (browser navigation)
+      description: |
+        Requires email_verified = true. Binds google_sub on first login. Redirects to "/" on sign-in,
+        "/welcome" for a newly created user, or "/login?error=<code>" with code one of
+        google_failed | email_unverified | invite_invalid.
+      security: []
+      parameters:
+        - { name: code, in: query, required: false, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: error, in: query, required: false, schema: { type: string } }
+      responses:
+        '302':
+          description: Redirect into the SPA; sets the session cookie on success.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      responses:
+        '204': { description: Session deleted; cookie cleared. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  # ---------------------------------------------------------------- me
+  /me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: Current user
+      responses:
+        '200':
+          description: Current user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    patch:
+      tags: [me]
+      operationId: updateMe
+      summary: Update display name and/or receiving bank account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MePatch' }
+      responses:
+        '200':
+          description: Updated user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # ---------------------------------------------------------------- invites
+  /invites:
+    get:
+      tags: [invites]
+      operationId: listInvites
+      summary: My invites, newest first (redeemed ones show whom I invited)
+      responses:
+        '200':
+          description: Own invites.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Invite' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [invites]
+      operationId: createInvite
+      summary: Create a single-use invite link (expires in 7 days)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '201':
+          description: Created. The token appears only in this response (stored hashed).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InviteCreated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /invites/{id}:
+    delete:
+      tags: [invites]
+      operationId: revokeInvite
+      summary: Revoke a pending invite
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Revoked. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /invites/lookup/{token}:
+    get:
+      tags: [invites]
+      operationId: lookupInvite
+      summary: Public check of an invite link before sign-in
+      description: Unknown, expired, revoked and redeemed invites all return 404 invite_invalid.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Valid invite.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitePublic' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- tree (root only)
+  /tree:
+    get:
+      tags: [tree]
+      operationId: getTree
+      summary: Whole invite tree as a flat list in path (DFS) order. Root only.
+      responses:
+        '200':
+          description: Tree nodes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TreeNode' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /users/{id}:
+    patch:
+      tags: [tree]
+      operationId: updateUserByRoot
+      summary: Toggle can_invite. Root only.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserPatch' }
+      responses:
+        '200':
+          description: Updated node.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreeNode' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /users/{id}/cut:
+    post:
+      tags: [tree]
+      operationId: cutUser
+      summary: Cut a node (its whole subtree loses access immediately). Root only. Idempotent.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Cut. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /users/{id}/uncut:
+    post:
+      tags: [tree]
+      operationId: uncutUser
+      summary: Clear this node's revocation. Descendants regain access unless another ancestor is cut. Root only. Idempotent.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Uncut. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- users directory
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: Active members, by display name (creditor and participant pickers)
+      responses:
+        '200':
+          description: Active members.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserRef' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  # ---------------------------------------------------------------- events
+  /events:
+    get:
+      tags: [events]
+      operationId: listEvents
+      summary: Upcoming or past events
+      description: |
+        upcoming = coalesce(ends_at, starts_at) >= now, ordered by starts_at ascending;
+        past = the rest, ordered by starts_at descending. Cancelled events are included.
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema: { type: string, enum: [upcoming, past], default: upcoming }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Page of events.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [events]
+      operationId: createEvent
+      summary: Create an event (caller is host)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventCreate' }
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /events/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [events]
+      operationId: getEvent
+      summary: Event with roster
+      responses:
+        '200':
+          description: Event with roster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [events]
+      operationId: updateEvent
+      summary: Edit an event. Host only.
+      description: |
+        Raising or clearing capacity triggers waitlist promotion. Lowering it below the current going
+        units does not demote anyone; it only blocks new joins until there is room.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventPatch' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /events/{id}/cancel:
+    post:
+      tags: [events]
+      operationId: cancelEvent
+      summary: Cancel (stays visible, marked). Host only. Idempotent.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Cancelled event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{id}/repeat:
+    post:
+      tags: [events]
+      operationId: repeatEvent
+      summary: Duplicate shifted by +7 days with an empty roster; the caller becomes host.
+      description: All timestamps shift by 7 days, keeping local wall-clock time (Asia/Ho_Chi_Minh has no DST).
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: New event.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{id}/ics:
+    get:
+      tags: [events]
+      operationId: getEventIcs
+      summary: RFC 5545 calendar file for one event
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: iCalendar file (Content-Disposition attachment).
+          content:
+            text/calendar:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{id}/rsvp:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [events]
+      operationId: joinEvent
+      summary: Join, or change my guest count (idempotent upsert)
+      description: |
+        No active RSVP (none, or status left): a fresh join with the given guests; status is going if
+        1 + guests fits the remaining capacity, else waitlist. Already going: changes guests; raising
+        guests beyond the remaining capacity returns 409 guests_exceed_capacity. On the waitlist:
+        changes guests, keeps queue position.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RsvpPut' }
+      responses:
+        '200':
+          description: Event with updated roster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [events]
+      operationId: leaveEvent
+      summary: Leave (flags late_leave after the cutoff; promotes the waitlist). Idempotent.
+      responses:
+        '200':
+          description: Event with updated roster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ---------------------------------------------------------------- bills
+  /bills:
+    get:
+      tags: [bills]
+      operationId: listBills
+      summary: Bills list with filters
+      description: |
+        status: open = not voided and some share unpaid; settled = not voided and all paid;
+        all = everything including voided. mine = I am the creator, the creditor or a debtor.
+        Newest first.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [open, settled, all], default: open }
+        - name: mine
+          in: query
+          required: false
+          schema: { type: boolean, default: true }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Page of bills.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [bills]
+      operationId: createBill
+      summary: Create a bill (standalone or from an event)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillDraft' }
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bill' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /bills/preview:
+    post:
+      tags: [bills]
+      operationId: previewBill
+      summary: Compute the split without saving (live form preview)
+      description: Same validation as createBill; nothing is written.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillDraft' }
+      responses:
+        '200':
+          description: Computed split.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SplitPreview' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /bills/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [bills]
+      operationId: getBill
+      summary: Bill with shares and full history (any active member may read)
+      responses:
+        '200':
+          description: Bill.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bill' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [bills]
+      operationId: replaceBill
+      summary: Replace the bill's draft fields. Creator or creditor only.
+      description: |
+        Allowed only while no debtor share is paid (the creditor's own share is always paid and does
+        not count); otherwise 409 bill_locked, so void and recreate. Recomputes shares; logs edited
+        with before/after. event_id may not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillDraft' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bill' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /bills/{id}/void:
+    post:
+      tags: [bills]
+      operationId: voidBill
+      summary: Void (stays readable, excluded from balances). Creator or creditor only.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillVoid' }
+      responses:
+        '200':
+          description: Voided bill.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bill' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /bills/{id}/shares/{debtor_id}/status:
+    put:
+      tags: [bills]
+      operationId: setShareStatus
+      summary: Mark a share paid/unpaid. Debtor or creditor only.
+      description: |
+        Setting the current status again is a no-op and is not logged. The creditor's own share and
+        shares on voided bills return 409.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/DebtorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShareStatusPut' }
+      responses:
+        '200':
+          description: Bill with updated shares and log.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bill' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /bills/{id}/shares/{debtor_id}/vietqr:
+    get:
+      tags: [bills]
+      operationId: getShareVietQr
+      summary: VietQR (EMVCo MPM) payload for paying one share. Debtor or creditor only.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/DebtorId'
+      responses:
+        '200':
+          description: Payload plus the fields needed for manual transfer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VietQr' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ---------------------------------------------------------------- home / reference
+  /balances:
+    get:
+      tags: [bills]
+      operationId: getBalances
+      summary: 'Home: what I owe and am owed (unpaid shares on non-voided bills)'
+      responses:
+        '200':
+          description: Balances.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Balances' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /banks:
+    get:
+      tags: [reference]
+      operationId: listBanks
+      summary: NAPAS bank list (static snapshot), cacheable
+      responses:
+        '200':
+          description: Banks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Bank' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-snc_session
+
+  headers:
+    SetSessionCookie:
+      description: __Host-snc_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000
+      schema: { type: string }
+    Location:
+      description: URL of the created resource.
+      schema: { type: string }
+    RetryAfter:
+      description: Seconds until the limit resets.
+      schema: { type: integer, minimum: 0 }
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    DebtorId:
+      name: debtor_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor from the previous page's next_cursor.
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  responses:
+    Unauthenticated:
+      description: 'No valid session, or the user is cut (code: unauthenticated).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: 'Authenticated but not allowed (code: forbidden | cannot_invite | not_share_party).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: 'code: not_found | invite_invalid.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: |
+        State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
+        bill_locked | bill_voided | creditor_share_immutable | creditor_no_bank.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnsupportedMediaType:
+      description: 'Mutation without Content-Type: application/json (code: unsupported_media_type).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationFailed:
+      description: 'Body or parameter failed validation, including domain rules such as exact split sum (code: validation_failed).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: 'Too many requests (code: rate_limited).'
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------------------ primitives
+    Uuid:
+      type: string
+      format: uuid
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, emitted in UTC.
+    Vnd:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 1000000000000
+      description: Integer VND.
+    DisplayName:
+      type: string
+      minLength: 1
+      maxLength: 40
+      description: Trimmed by the server; must not be blank.
+
+    # ------------------------------------------------------------ errors
+    Problem:
+      type: object
+      description: RFC 9457 problem details with SNC extension members.
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { $ref: '#/components/schemas/ProblemCode' }
+        errors:
+          type: array
+          description: Present when code = validation_failed.
+          items: { $ref: '#/components/schemas/FieldError' }
+    ProblemCode:
+      type: string
+      enum:
+        - unauthenticated
+        - forbidden
+        - not_found
+        - validation_failed
+        - unsupported_media_type
+        - rate_limited
+        - otp_invalid
+        - invite_invalid
+        - invite_redeemed
+        - cannot_invite
+        - cannot_cut_root
+        - event_cancelled
+        - guests_exceed_capacity
+        - bill_locked
+        - bill_voided
+        - creditor_share_immutable
+        - creditor_no_bank
+        - not_share_party
+    FieldError:
+      type: object
+      required: [loc, msg]
+      properties:
+        loc:
+          type: array
+          description: Path to the offending field, e.g. ["body", "participants", 2, "amount_vnd"].
+          items:
+            oneOf: [{ type: string }, { type: integer }]
+        msg: { type: string }
+
+    # ------------------------------------------------------------ auth
+    OtpRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        invite_token: { type: string }
+    OtpVerify:
+      type: object
+      additionalProperties: false
+      required: [email, code]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+        invite_token: { type: string }
+    LoginResult:
+      type: object
+      required: [me, is_new]
+      properties:
+        me: { $ref: '#/components/schemas/Me' }
+        is_new:
+          type: boolean
+          description: True if this login created the account; client shows confirm-display-name.
+
+    # ------------------------------------------------------------ users
+    UserRef:
+      type: object
+      description: Minimal user for display. Cut users still appear (active = false).
+      required: [id, display_name, active]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        display_name: { type: string }
+        active: { type: boolean }
+    BankAccount:
+      type: object
+      additionalProperties: false
+      required: [bin, account_no, account_name]
+      properties:
+        bin: { type: string, pattern: '^[0-9]{6}$', description: NAPAS BIN; must exist in /banks. }
+        account_no: { type: string, pattern: '^[0-9A-Za-z]{1,19}$' }
+        account_name:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: Server normalises to upper-case ASCII without diacritics, as banks display it.
+    Me:
+      type: object
+      required: [id, display_name, email, is_root, can_invite, bank, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        is_root: { type: boolean }
+        can_invite: { type: boolean }
+        bank:
+          oneOf:
+            - $ref: '#/components/schemas/BankAccount'
+            - type: 'null'
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    MePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name: { $ref: '#/components/schemas/DisplayName' }
+        bank:
+          description: null removes the bank account.
+          oneOf:
+            - $ref: '#/components/schemas/BankAccount'
+            - type: 'null'
+    TreeNode:
+      type: object
+      required: [id, display_name, email, inviter_id, depth, can_invite, revoked_at, active, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        inviter_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        depth: { type: integer, minimum: 0, description: 0 = root. }
+        can_invite: { type: boolean }
+        revoked_at:
+          description: Set only on the node that was cut, not on its descendants.
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        active: { type: boolean, description: False if this node or any ancestor is cut. }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    UserPatch:
+      type: object
+      additionalProperties: false
+      required: [can_invite]
+      properties:
+        can_invite: { type: boolean }
+
+    # ------------------------------------------------------------ invites
+    InvitePublic:
+      type: object
+      required: [inviter, expires_at]
+      properties:
+        inviter: { $ref: '#/components/schemas/UserRef' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    Invite:
+      type: object
+      required: [id, status, created_at, expires_at, redeemed_by, redeemed_at]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        status: { type: string, enum: [pending, redeemed, expired, revoked] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        redeemed_by:
+          oneOf:
+            - $ref: '#/components/schemas/UserRef'
+            - type: 'null'
+        redeemed_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+    InviteCreated:
+      type: object
+      required: [invite, token, url]
+      properties:
+        invite: { $ref: '#/components/schemas/Invite' }
+        token: { type: string, description: 'Opaque, URL-safe, >= 128 bits of entropy.' }
+        url: { type: string, description: 'Absolute link to share, e.g. https://<host>/i/<token>.' }
+
+    # ------------------------------------------------------------ events
+    EventFields:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100 }
+        activity: { type: string, minLength: 1, maxLength: 50, default: Cầu lông }
+        starts_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at:
+          description: Must be after starts_at.
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        location: { type: string, minLength: 1, maxLength: 200 }
+        capacity:
+          description: Max going units (members + guests); null = unlimited.
+          oneOf:
+            - { type: integer, minimum: 1, maximum: 1000 }
+            - type: 'null'
+        rsvp_cutoff:
+          description: Must be at or before starts_at. Leaving after it sets late_leave.
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        notes: { type: string, maxLength: 2000, default: '' }
+    EventCreate:
+      allOf:
+        - $ref: '#/components/schemas/EventFields'
+        - type: object
+          required: [title, starts_at, location]
+    EventPatch:
+      allOf:
+        - $ref: '#/components/schemas/EventFields'
+        - type: object
+          minProperties: 1
+    RsvpStatus:
+      type: string
+      enum: [going, waitlist, left]
+    Rsvp:
+      type: object
+      required: [user, guests, units, status, joined_at, late_leave, left_at]
+      properties:
+        user: { $ref: '#/components/schemas/UserRef' }
+        guests: { type: integer, minimum: 0 }
+        units: { type: integer, minimum: 1, description: 1 + guests. }
+        status: { $ref: '#/components/schemas/RsvpStatus' }
+        joined_at: { $ref: '#/components/schemas/Timestamp' }
+        late_leave: { type: boolean }
+        left_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+    RsvpPut:
+      type: object
+      additionalProperties: false
+      required: [guests]
+      properties:
+        guests: { type: integer, minimum: 0, maximum: 20 }
+    EventSummary:
+      type: object
+      required: [id, host, title, activity, starts_at, ends_at, location, capacity, going_units,
+                 waitlist_count, cancelled_at, my_rsvp]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        host: { $ref: '#/components/schemas/UserRef' }
+        title: { type: string }
+        activity: { type: string }
+        starts_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        location: { type: string }
+        capacity:
+          oneOf:
+            - { type: integer }
+            - type: 'null'
+        going_units: { type: integer, minimum: 0 }
+        waitlist_count: { type: integer, minimum: 0, description: Waitlisted RSVPs (not units). }
+        cancelled_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        my_rsvp:
+          description: The caller's RSVP, or null if none or left.
+          oneOf:
+            - $ref: '#/components/schemas/Rsvp'
+            - type: 'null'
+    Event:
+      allOf:
+        - $ref: '#/components/schemas/EventSummary'
+        - type: object
+          required: [rsvp_cutoff, notes, created_at, updated_at, roster]
+          properties:
+            rsvp_cutoff:
+              oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+            notes: { type: string }
+            created_at: { $ref: '#/components/schemas/Timestamp' }
+            updated_at: { $ref: '#/components/schemas/Timestamp' }
+            roster:
+              type: array
+              description: 'All RSVPs: going and waitlist in joined_at order, then left.'
+              items: { $ref: '#/components/schemas/Rsvp' }
+    EventPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/EventSummary' }
+        next_cursor:
+          oneOf:
+            - type: string
+            - type: 'null'
+
+    # ------------------------------------------------------------ bills
+    SplitMode:
+      type: string
+      enum: [equal, exact]
+    Participant:
+      type: object
+      additionalProperties: false
+      required: [user_id]
+      properties:
+        user_id: { $ref: '#/components/schemas/Uuid' }
+        units:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 1
+          description: equal split only (1 + guests when prefilled from an event).
+        amount_vnd:
+          allOf: [{ $ref: '#/components/schemas/Vnd' }]
+          description: exact split only, required there.
+    BillDraft:
+      type: object
+      additionalProperties: false
+      description: |
+        Rules (422 if broken): participants are unique, active users, and include at least one
+        non-creditor. equal ignores amount_vnd; exact requires amount_vnd on every participant with
+        sum = total_vnd. Include the creditor in participants for them to bear a share (SPEC §4).
+        event_id must refer to an existing event.
+      required: [title, total_vnd, split, participants]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100 }
+        total_vnd:
+          allOf: [{ $ref: '#/components/schemas/Vnd' }]
+          minimum: 1
+        creditor_id:
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+          description: Defaults to the caller.
+        event_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        split: { $ref: '#/components/schemas/SplitMode' }
+        participants:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Participant' }
+    PreviewShare:
+      type: object
+      required: [user_id, units, amount_vnd, is_creditor]
+      properties:
+        user_id: { $ref: '#/components/schemas/Uuid' }
+        units: { type: integer, minimum: 1 }
+        amount_vnd: { $ref: '#/components/schemas/Vnd' }
+        is_creditor: { type: boolean }
+    SplitPreview:
+      type: object
+      required: [shares, creditor_residue_vnd]
+      properties:
+        shares:
+          type: array
+          description: Same order as the request's participants.
+          items: { $ref: '#/components/schemas/PreviewShare' }
+        creditor_residue_vnd:
+          allOf: [{ $ref: '#/components/schemas/Vnd' }]
+          description: Sub-1,000 VND remainder absorbed by the creditor; 0 for exact splits.
+    ShareStatus:
+      type: string
+      enum: [unpaid, paid]
+    Share:
+      type: object
+      required: [debtor, units, amount_vnd, status, status_set_by, status_set_at, is_creditor]
+      properties:
+        debtor: { $ref: '#/components/schemas/UserRef' }
+        units: { type: integer, minimum: 1 }
+        amount_vnd: { $ref: '#/components/schemas/Vnd' }
+        status: { $ref: '#/components/schemas/ShareStatus' }
+        status_set_by:
+          oneOf:
+            - $ref: '#/components/schemas/UserRef'
+            - type: 'null'
+        status_set_at:
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        is_creditor: { type: boolean, description: "The creditor's own share; always paid, immutable." }
+    BillLogKind:
+      type: string
+      enum: [created, edited, voided, share_paid, share_unpaid]
+    BillLogEntry:
+      type: object
+      required: [id, at, actor, kind, debtor, payload]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { $ref: '#/components/schemas/Timestamp' }
+        actor: { $ref: '#/components/schemas/UserRef' }
+        kind: { $ref: '#/components/schemas/BillLogKind' }
+        debtor:
+          description: Set for share_paid / share_unpaid.
+          oneOf:
+            - $ref: '#/components/schemas/UserRef'
+            - type: 'null'
+        payload:
+          type: object
+          additionalProperties: true
+          description: |
+            created: { draft }; edited: { before, after } (BillDraft snapshots); voided: { reason };
+            share_paid / share_unpaid: {}.
+    BillState:
+      type: string
+      enum: [open, settled, voided]
+    BillEventRef:
+      type: object
+      required: [id, title, starts_at]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string }
+        starts_at: { $ref: '#/components/schemas/Timestamp' }
+    BillSummary:
+      type: object
+      required: [id, 'no', title, total_vnd, creditor, state, paid_count, share_count, my_share, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        'no': { type: integer, minimum: 1, description: Human-facing bill number (used in the VietQR memo). }
+        title: { type: string }
+        total_vnd: { $ref: '#/components/schemas/Vnd' }
+        creditor: { $ref: '#/components/schemas/UserRef' }
+        state: { $ref: '#/components/schemas/BillState' }
+        paid_count: { type: integer, minimum: 0, description: Paid non-creditor shares. }
+        share_count: { type: integer, minimum: 0, description: Non-creditor shares. }
+        my_share:
+          description: The caller's share, if they are a participant.
+          oneOf:
+            - $ref: '#/components/schemas/Share'
+            - type: 'null'
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    Bill:
+      allOf:
+        - $ref: '#/components/schemas/BillSummary'
+        - type: object
+          required: [split, created_by, event, creditor_residue_vnd, voided_at, editable, shares, log]
+          properties:
+            split: { $ref: '#/components/schemas/SplitMode' }
+            created_by: { $ref: '#/components/schemas/UserRef' }
+            event:
+              oneOf:
+                - $ref: '#/components/schemas/BillEventRef'
+                - type: 'null'
+            creditor_residue_vnd: { $ref: '#/components/schemas/Vnd' }
+            voided_at:
+              oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+            editable:
+              type: boolean
+              description: Caller is creator or creditor, bill not voided, and no debtor share paid.
+            shares:
+              type: array
+              items: { $ref: '#/components/schemas/Share' }
+            log:
+              type: array
+              description: Oldest first.
+              items: { $ref: '#/components/schemas/BillLogEntry' }
+    BillPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BillSummary' }
+        next_cursor:
+          oneOf:
+            - type: string
+            - type: 'null'
+    BillVoid:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 200 }
+    ShareStatusPut:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/ShareStatus' }
+    VietQr:
+      type: object
+      required: [payload, amount_vnd, bank, account_no, account_name, memo]
+      properties:
+        payload:
+          type: string
+          description: EMVCo MPM string (NAPAS VietQR profile) with CRC; render as QR as-is.
+        amount_vnd: { $ref: '#/components/schemas/Vnd' }
+        bank: { $ref: '#/components/schemas/Bank' }
+        account_no: { type: string }
+        account_name: { type: string }
+        memo: { type: string, maxLength: 25, description: ASCII transfer memo embedded in tag 62.08. }
+
+    # ------------------------------------------------------------ home / reference
+    OpenShare:
+      type: object
+      required: [bill_id, bill_no, title, counterparty, amount_vnd, created_at]
+      properties:
+        bill_id: { $ref: '#/components/schemas/Uuid' }
+        bill_no: { type: integer }
+        title: { type: string }
+        counterparty:
+          allOf: [{ $ref: '#/components/schemas/UserRef' }]
+          description: The creditor in owe[], the debtor in owed[].
+        amount_vnd: { $ref: '#/components/schemas/Vnd' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    Balances:
+      type: object
+      required: [owe_vnd, owed_vnd, owe, owed]
+      properties:
+        owe_vnd: { $ref: '#/components/schemas/Vnd' }
+        owed_vnd: { $ref: '#/components/schemas/Vnd' }
+        owe:
+          type: array
+          description: Oldest first.
+          items: { $ref: '#/components/schemas/OpenShare' }
+        owed:
+          type: array
+          description: Oldest first.
+          items: { $ref: '#/components/schemas/OpenShare' }
+    Bank:
+      type: object
+      required: [bin, code, short_name, name]
+      properties:
+        bin: { type: string, pattern: '^[0-9]{6}$' }
+        code: { type: string, description: e.g. VCB. }
+        short_name: { type: string, description: e.g. Vietcombank. }
+        name: { type: string }
