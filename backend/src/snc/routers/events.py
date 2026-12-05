@@ -25,6 +25,7 @@ async def list_events(
     cursor: Cursor = None,
     limit: Limit = 20,
 ) -> Page[EventSummary]:
+    """upcoming: starts_at >= start of today in Asia/Ho_Chi_Minh (SPEC v0.8), ascending."""
     not_implemented()
 
 

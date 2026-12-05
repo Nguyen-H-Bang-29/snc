@@ -164,8 +164,6 @@ class EmailOtp(Base):
 class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
-        CheckConstraint("ends_at IS NULL OR ends_at > starts_at", name="ends_after_starts"),
-        CheckConstraint("rsvp_cutoff IS NULL OR rsvp_cutoff <= starts_at", name="cutoff_le_starts"),
         CheckConstraint("capacity IS NULL OR capacity >= 1", name="capacity_positive"),
         Index(None, "starts_at"),
     )
@@ -175,10 +173,8 @@ class Event(Base):
     title: Mapped[str] = mapped_column(Text)
     activity: Mapped[str] = mapped_column(Text)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    ends_at: Mapped[datetime | None] = _ts_null()
     location: Mapped[str] = mapped_column(Text)
     capacity: Mapped[int | None] = mapped_column(Integer)
-    rsvp_cutoff: Mapped[datetime | None] = _ts_null()
     notes: Mapped[str] = mapped_column(Text, server_default="")
     cancelled_at: Mapped[datetime | None] = _ts_null()
     created_at: Mapped[datetime] = _now()
@@ -201,7 +197,6 @@ class Rsvp(Base):
     guests: Mapped[int] = mapped_column(Integer, server_default="0")
     status: Mapped[str] = mapped_column(Text)
     joined_at: Mapped[datetime] = _now()
-    late_leave: Mapped[bool] = mapped_column(Boolean, server_default="false")
     left_at: Mapped[datetime | None] = _ts_null()
 
 
