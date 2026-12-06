@@ -22,6 +22,9 @@ Rules
   (`POST /events/{id}/repeat`) got 401. Retrying with a new session returned 201.
 - **Ask** Announce reseeds or other destructive scripts here before running them, or run them
   against a separate database. Don't delete sessions of existing users as a side effect of seeding.
+- **Likely cause** `backend/scripts/seed_dev.py` (8dd5ce5) needs root to have a password already, set
+  with `PUT /me/password`. That call ends all of root's other sessions (SPEC §4), so it's working as
+  specified, but it silently logs out anyone else using the dev DB as root.
 - **Meanwhile** The frontend reads a 401 during a live smoke test as "session gone, re-sign-in",
   not as an app bug.
 
