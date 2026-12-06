@@ -49,17 +49,18 @@ def memo(bill_no: int, debtor_name: str) -> str:
 
 
 def payload(*, bin_: str, account_no: str, amount_vnd: int, purpose: str) -> str:
-    """Dynamic (01 = 12) VietQR with amount and purpose; ready to render as a QR code."""
-    if amount_vnd < 1:
-        raise ValueError("amount must be positive")
+    """VietQR with purpose, ready to render as a QR code: dynamic (01 = 12) with tag 54 when there
+    is an amount; static (01 = 11, payer types the amount) for a 0 ₫ share."""
+    if amount_vnd < 0:
+        raise ValueError("amount must not be negative")
     beneficiary = tlv("00", bin_) + tlv("01", account_no)
     account = tlv("00", GUID_NAPAS) + tlv("01", beneficiary) + tlv("02", SERVICE_TO_ACCOUNT)
     body = (
         tlv("00", "01")
-        + tlv("01", "12")
+        + tlv("01", "12" if amount_vnd else "11")
         + tlv("38", account)
         + tlv("53", CURRENCY_VND)
-        + tlv("54", str(amount_vnd))
+        + (tlv("54", str(amount_vnd)) if amount_vnd else "")
         + tlv("58", COUNTRY)
         + tlv("62", tlv("08", purpose))
         + "6304"

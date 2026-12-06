@@ -123,7 +123,13 @@ def test_payload_structure_and_crc() -> None:
 def test_payload_rejects_non_ascii_and_empty() -> None:
     with pytest.raises(ValueError, match="ASCII"):
         vietqr.payload(bin_="970436", account_no="1", amount_vnd=1, purpose="Đào")
-    with pytest.raises(ValueError, match="positive"):
-        vietqr.payload(bin_="970436", account_no="1", amount_vnd=0, purpose="x")
+    with pytest.raises(ValueError, match="negative"):
+        vietqr.payload(bin_="970436", account_no="1", amount_vnd=-1, purpose="x")
     with pytest.raises(ValueError, match="bad tag"):
         vietqr.tlv("6", "x")
+
+
+def test_zero_amount_is_a_static_qr_without_tag_54() -> None:
+    top = _parse(vietqr.payload(bin_="970436", account_no="1", amount_vnd=0, purpose="SNC B1"))
+    assert top["01"] == "11"
+    assert "54" not in top

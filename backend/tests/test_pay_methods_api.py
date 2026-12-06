@@ -136,6 +136,23 @@ async def test_type_comes_from_the_bytes_and_exif_is_dropped(
     assert b"SecretCam" not in got.content
 
 
+async def test_exif_rotation_is_applied_before_it_is_dropped(
+    api: AsyncClient, db: AsyncSession
+) -> None:
+    me = await _me(api, db)
+    exif = Image.Exif()
+    exif[0x0112] = 6  # Orientation: rotate 90° CW to display
+    out = io.BytesIO()
+    Image.new("RGB", (16, 8), (0, 0, 0)).save(out, format="JPEG", exif=exif)
+    await api.put("/api/me/pay-qr", content=out.getvalue(), headers={"content-type": "image/jpeg"})
+
+    got = await api.get(f"/api/users/{me.id}/pay-qr")
+
+    with Image.open(io.BytesIO(got.content)) as im:
+        assert im.size == (8, 16)
+        assert im.getexif().get(0x0112) is None
+
+
 async def test_not_an_image_is_415(api: AsyncClient, db: AsyncSession) -> None:
     await _me(api, db)
     resp = await api.put(

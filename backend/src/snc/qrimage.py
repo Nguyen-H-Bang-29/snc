@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 from typing import Final, Literal
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 MAX_BYTES: Final = 1024 * 1024
 MAX_SIDE: Final = 4096
@@ -46,17 +46,20 @@ def reencode(data: bytes) -> tuple[bytes, Mime]:
     mime = sniff(data)
     try:
         with Image.open(io.BytesIO(data)) as im:
-            if im.format != ("PNG" if mime == "image/png" else "JPEG"):
+            # MPO = JPEG with extra frames (many phone cameras); the first frame is the photo.
+            if im.format not in ({"PNG"} if mime == "image/png" else {"JPEG", "MPO"}):
                 raise UnsupportedImageError("content does not match its signature")
             width, height = im.size
             if width > MAX_SIDE or height > MAX_SIDE:
                 raise InvalidImageError(f"image is {width}x{height}; at most {MAX_SIDE}x{MAX_SIDE}")
             im.load()
+            # Metadata is dropped, so apply the EXIF rotation to the pixels first.
+            upright = ImageOps.exif_transpose(im)
             out = io.BytesIO()
             if mime == "image/png":
-                im.save(out, format="PNG", optimize=True)
+                upright.save(out, format="PNG", optimize=True)
             else:
-                rgb = im if im.mode in {"RGB", "L"} else im.convert("RGB")
+                rgb = upright if upright.mode in {"RGB", "L"} else upright.convert("RGB")
                 rgb.save(out, format="JPEG", quality=90)
     except (UnsupportedImageError, InvalidImageError):
         raise
