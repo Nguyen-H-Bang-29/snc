@@ -68,7 +68,7 @@
 		class="primary"
 		disabled={busy || !passwordLengthOk(next) || (hasPassword && current.length === 0)}
 	>
-		{busy ? 'Đang lưu…' : hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu'}
+		{busy ? 'Đang lưu…' : 'Lưu mật khẩu'}
 	</button>
 	<p class="note">Các thiết bị khác đang đăng nhập sẽ bị đăng xuất.</p>
 </form>
