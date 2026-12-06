@@ -104,12 +104,11 @@ async def fly_client(database_url: str) -> AsyncIterator[AsyncClient]:
 @pytest.mark.db
 async def test_sign_in_endpoints_share_one_budget(fly_client: AsyncClient) -> None:
     ip = {"Fly-Client-IP": "203.0.113.9"}
-    bad_login = {"email": "x@example.com", "password": "wrong password"}
     endpoints = [
         ("/api/auth/otp/verify", {"email": "x@example.com", "code": "12"}),  # 422, still counted
         ("/api/auth/password/signup", {"email": "x@example.com"}),
         ("/api/auth/otp/request", {"email": "not-an-email"}),
-        ("/api/auth/password/login", bad_login),
+        ("/api/auth/password/login", {"email": "x@example.com"}),  # 422: no account throttle
     ]
     async with fly_client as c:
         for i in range(IP_LIMIT):

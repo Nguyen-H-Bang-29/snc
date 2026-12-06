@@ -6,14 +6,25 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import RedirectResponse, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from snc import otp, password_reset, tree
-from snc.auth import CurrentUser, end_sessions, issue_session
+from snc import invites, otp, password_auth, password_reset, tree
+from snc.auth import (
+    CurrentUser,
+    Principal,
+    clear_session_cookie,
+    end_other_sessions,
+    end_session,
+    end_sessions,
+    issue_session,
+)
 from snc.client_ip import ip_budget
 from snc.db import DbSession
 from snc.errors import ApiError
 from snc.mail.deps import BackgroundSessions, Mailer, Relay
 from snc.models import User
+from snc.ratelimit import SlidingWindow
 from snc.routers._common import AppSettings, not_implemented
 from snc.schemas.common import UserRef
 from snc.schemas.identity import (
@@ -36,8 +47,21 @@ from snc.schemas.identity import (
     UserPatch,
 )
 from snc.settings import Settings
+from snc.tree import active_clause
 
 router = APIRouter()
+
+
+async def _me(db: AsyncSession, me: Principal) -> User:
+    user = await db.get(User, me.user_id)
+    if user is None:  # deleted between auth and here; users are never deleted in v1
+        raise ApiError(401, "unauthenticated")
+    return user
+
+
+def _failures(request: Request) -> SlidingWindow:
+    limiter: SlidingWindow = request.app.state.login_failures
+    return limiter
 
 
 def _require_google(settings: Settings) -> None:
@@ -118,8 +142,12 @@ async def google_callback(
     operation_id="passwordLogin",
     dependencies=[Depends(ip_budget)],
 )
-async def password_login(body: PasswordLogin, db: DbSession, response: Response) -> LoginResult:
-    not_implemented()
+async def password_login(
+    body: PasswordLogin, db: DbSession, response: Response, request: Request
+) -> LoginResult:
+    user = await password_auth.login(db, _failures(request), body.email, body.password)
+    await issue_session(db, response, user.id)
+    return LoginResult(me=Me.from_user(user), is_new=False)
 
 
 @router.post(
@@ -130,7 +158,9 @@ async def password_login(body: PasswordLogin, db: DbSession, response: Response)
     status_code=201,
 )
 async def password_signup(body: PasswordSignup, db: DbSession, response: Response) -> LoginResult:
-    not_implemented()
+    user = await password_auth.signup(db, body.email, body.password, body.invite_token)
+    await issue_session(db, response, user.id)
+    return LoginResult(me=Me.from_user(user), is_new=True)
 
 
 @router.get("/auth/password-reset/{token}", tags=["auth"], operation_id="lookupPasswordReset")
@@ -160,21 +190,25 @@ async def redeem_password_reset(
     "/auth/logout", tags=["auth"], operation_id="logout", status_code=204, response_class=Response
 )
 async def logout(me: CurrentUser, db: DbSession, response: Response) -> None:
-    not_implemented()
+    await end_session(db, me.session_hash)
+    clear_session_cookie(response)
 
 
 # ---------------------------------------------------------------- me
 @router.get("/me", tags=["me"], operation_id="getMe")
 async def get_me(me: CurrentUser, db: DbSession) -> Me:
-    user = await db.get(User, me.user_id)
-    if user is None:  # deleted between auth and here; users are never deleted in v1
-        raise ApiError(401, "unauthenticated")
-    return Me.from_user(user)
+    return Me.from_user(await _me(db, me))
 
 
 @router.patch("/me", tags=["me"], operation_id="updateMe")
 async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
-    not_implemented()
+    if "bank" in body.model_fields_set:
+        not_implemented()  # NEXT_ITERATION: bank fields land with bills (needs the BIN list)
+    user = await _me(db, me)
+    if body.display_name is not None:
+        user.display_name = body.display_name
+        await db.flush()
+    return Me.from_user(user)
 
 
 @router.put(
@@ -184,8 +218,12 @@ async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     status_code=204,
     response_class=Response,
 )
-async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession) -> None:
-    not_implemented()
+async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession, request: Request) -> None:
+    user = await _me(db, me)
+    await password_auth.change(
+        db, _failures(request), user, body.current_password, body.new_password
+    )
+    await end_other_sessions(db, user.id, keep=me.session_hash)
 
 
 @router.put(
@@ -221,14 +259,29 @@ async def delete_pay_qr(me: CurrentUser, db: DbSession) -> None:
 # ---------------------------------------------------------------- invites
 @router.get("/invites", tags=["invites"], operation_id="listInvites")
 async def list_invites(me: CurrentUser, db: DbSession) -> list[Invite]:
-    not_implemented()
+    return [
+        Invite(
+            id=v.invite.id,
+            status=v.status,
+            placement=v.invite.placement,
+            created_at=v.invite.created_at,
+            expires_at=v.invite.expires_at,
+            redeemed_by=None
+            if v.redeemed_by is None
+            else UserRef(
+                id=v.redeemed_by[0], display_name=v.redeemed_by[1], active=v.redeemed_by[2]
+            ),
+            redeemed_at=v.invite.redeemed_at,
+        )
+        for v in await invites.list_for(db, me)
+    ]
 
 
 @router.post("/invites", tags=["invites"], operation_id="createInvite", status_code=201)
 async def create_invite(
     body: InviteCreate, me: CurrentUser, db: DbSession, settings: AppSettings
 ) -> InviteCreated:
-    invite, token = await tree.create_invite(db, me, body.placement)
+    invite, token = await invites.create(db, me, body.placement)
     return InviteCreated(
         invite=Invite(
             id=invite.id,
@@ -252,12 +305,18 @@ async def create_invite(
     response_class=Response,
 )
 async def revoke_invite(id: UUID, me: CurrentUser, db: DbSession) -> None:
-    not_implemented()
+    await invites.revoke(db, me, id)
 
 
 @router.get("/invites/lookup/{token}", tags=["invites"], operation_id="lookupInvite")
-async def lookup_invite(token: str, db: DbSession) -> InvitePublic:
-    not_implemented()
+async def lookup_invite(token: str, db: DbSession, response: Response) -> InvitePublic:
+    response.headers["Cache-Control"] = "no-store"  # token in the URL (as for reset links)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    invite, inviter = await invites.lookup(db, token)
+    return InvitePublic(
+        inviter=UserRef(id=inviter.id, display_name=inviter.display_name, active=True),
+        expires_at=invite.expires_at,
+    )
 
 
 # ---------------------------------------------------------------- tree
@@ -316,4 +375,9 @@ async def create_password_reset(
 # ---------------------------------------------------------------- users directory
 @router.get("/users", tags=["users"], operation_id="listUsers")
 async def list_users(me: CurrentUser, db: DbSession) -> list[UserRef]:
-    not_implemented()
+    rows = await db.execute(
+        select(User.id, User.display_name)
+        .where(active_clause(User))
+        .order_by(User.display_name, User.id)
+    )
+    return [UserRef(id=uid, display_name=name, active=True) for uid, name in rows]

@@ -20,8 +20,10 @@ uv run alembic check                  # models ↔ migrations drift
 - `src/snc/main.py` app factory · `settings.py` env (`SNC_*`) · `db.py` engine + per-request txn
 - `errors.py` RFC 9457 problems; raise `ApiError(status, code)` with a `ProblemCode`
 - `middleware.py` 415 guard (CSRF, SPEC §6); only `PUT /me/pay-qr` takes image/png|jpeg (`_EXCEPTIONS`) · `auth.py` session cookie → `Principal`
-- `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut,
-  invites · `tokens.py` random token + SHA-256 at rest
+- `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut
+- `invites.py` create/lookup/list/revoke and `join` (the only place a user is created from an
+  invite; OTP and password signup share it) · `lock_email` advisory lock per address
+- `password_auth.py` login/signup/change + per-account failure throttle (in process) · `tokens.py` random token + SHA-256 at rest
 - `passwords.py` Argon2id hash/verify (+ `*_async`, threadpool) and NIST policy; tests patch
   `passwords.PARAMS = TEST_PARAMS` · `password_reset.py` manager-issued links (SPEC §4)
 - `otp.py` email codes (SPEC §4 OTP): request/verify, invite redemption on first login

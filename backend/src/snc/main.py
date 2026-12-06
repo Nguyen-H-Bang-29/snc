@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from fastapi import FastAPI
 
+from snc import password_auth
 from snc.db import make_engine, make_sessionmaker
 from snc.errors import install_error_handlers
 from snc.mail.deps import build_email_sender
@@ -48,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = cfg
     app.state.email_sender = build_email_sender(cfg)
     app.state.relay_health = RelayHealth()
+    app.state.login_failures = password_auth.new_failure_limiter()
     app.state.ip_limiter = SlidingWindow(IP_LIMIT, timedelta(seconds=IP_WINDOW_SECONDS))
     install_error_handlers(app)
     app.add_middleware(RequireJsonForMutations, prefix=API_PREFIX)

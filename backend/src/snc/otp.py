@@ -23,21 +23,20 @@ import hashlib
 import hmac
 import logging
 import secrets
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from snc import invites
 from snc.errors import ApiError
 from snc.mail.contract import EmailDeliveryError, EmailSender, OutgoingEmail, mask_address
 from snc.mail.health import RelayHealth
 from snc.mail.templates import otp_email
-from snc.models import EmailOtp, Invite, User
-from snc.tokens import hash_token
+from snc.models import EmailOtp, User
 from snc.tree import active_clause
 
 log = logging.getLogger("snc.otp")
@@ -46,7 +45,6 @@ OTP_TTL: Final = timedelta(minutes=10)
 MAX_ATTEMPTS: Final = 5
 SENDS_PER_WINDOW: Final = 5
 SEND_WINDOW: Final = timedelta(hours=1)
-_DISPLAY_NAME_MAX: Final = 40  # schemas.common.DisplayName
 
 
 def _code_hash(email: str, code: str) -> bytes:
@@ -57,36 +55,9 @@ def _new_code() -> str:
     return f"{secrets.randbelow(10**6):06d}"
 
 
-async def _lock_email(db: AsyncSession, email: str) -> None:
-    """Serialise requests/verifies for one address (transaction-scoped advisory lock), so the
-    rate-limit count and the attempt counter cannot race."""
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(lower(:e), 0))"), {"e": email}
-    )
-
-
 async def _active_user_exists(db: AsyncSession, email: str) -> bool:
     stmt = select(User.id).where(User.email == email, active_clause(User))
     return (await db.execute(stmt)).first() is not None
-
-
-async def _live_invite(db: AsyncSession, token: str, *, lock: bool) -> tuple[Invite, User] | None:
-    """Unredeemed, unrevoked, unexpired invite whose inviter is active (SPEC §4 Placement)."""
-    stmt = (
-        select(Invite, User)
-        .join(User, User.id == Invite.inviter_id)
-        .where(
-            Invite.token_hash == hash_token(token),
-            Invite.redeemed_at.is_(None),
-            Invite.revoked_at.is_(None),
-            Invite.expires_at > datetime.now(UTC),
-            active_clause(User),
-        )
-    )
-    if lock:  # two invitees racing on one token: the loser re-reads it as redeemed
-        stmt = stmt.with_for_update(of=Invite)
-    row = (await db.execute(stmt)).one_or_none()
-    return None if row is None else (row[0], row[1])
 
 
 async def _enforce_send_limit(db: AsyncSession, email: str, now: datetime) -> None:
@@ -127,11 +98,11 @@ async def request_code(
             "Email delivery is temporarily unavailable.",
             headers={"Retry-After": str(retry)},
         )
-    await _lock_email(db, email)
+    await invites.lock_email(db, email)
     await _enforce_send_limit(db, email, now)
 
     eligible = await _active_user_exists(db, email) or (
-        invite_token is not None and await _live_invite(db, invite_token, lock=False) is not None
+        invite_token is not None and await invites.live(db, invite_token) is not None
     )
     code = _new_code()
     row = EmailOtp(
@@ -189,7 +160,7 @@ async def check_code(db: AsyncSession, email: str, code: str) -> bool:
     and the 5-attempt limit never bites.
     """
     now = datetime.now(UTC)
-    await _lock_email(db, email)
+    await invites.lock_email(db, email)
     row = (
         await db.execute(
             select(EmailOtp)
@@ -219,16 +190,10 @@ async def check_code(db: AsyncSession, email: str, code: str) -> bool:
     return True
 
 
-def _default_display_name(email: str) -> str:
-    """Prefill for the confirm-display-name step (A2); the user edits it via PATCH /me."""
-    return (email.partition("@")[0] or "Thành viên")[:_DISPLAY_NAME_MAX]
-
-
 async def sign_in_or_join(db: AsyncSession, email: str, invite_token: str | None) -> Verified:
     """After a valid code: sign in the existing active user (email now verified), or create the
     user from the invite (SPEC §4 Placement). 400 ``invite_invalid`` otherwise, including for a
     cut user: their email is taken, so an invite cannot create a second account for it."""
-    now = datetime.now(UTC)
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if user is not None:
         active = (
@@ -237,35 +202,12 @@ async def sign_in_or_join(db: AsyncSession, email: str, invite_token: str | None
         if active is None:
             raise ApiError(400, "invite_invalid")
         if user.email_verified_at is None:
-            user.email_verified_at = now
+            user.email_verified_at = datetime.now(UTC)
             await db.flush()
         return Verified(user=user, is_new=False)
-
-    found = None if invite_token is None else await _live_invite(db, invite_token, lock=True)
-    if found is None:
+    if invite_token is None:
         raise ApiError(400, "invite_invalid")
-    invite, inviter = found
-    parent = inviter
-    if invite.placement == "peer":
-        if inviter.parent_id is None:  # create_invite forbids this; guard against old rows
-            raise ApiError(400, "invite_invalid")
-        parent = await db.get_one(User, inviter.parent_id)
-
-    user_id = uuid.uuid4()
-    user = User(
-        id=user_id,
-        display_name=_default_display_name(email),
-        email=email,
-        parent_id=parent.id,
-        invited_by=inviter.id,
-        path=f"{parent.path}.u{user_id.hex}",
-        email_verified_at=now,
-        created_at=now,
+    joined = await invites.join(
+        db, invite_token, email, email_verified=True, redeemed_conflict=False
     )
-    db.add(user)
-    await db.flush()
-    invite.redeemed_by = user.id
-    invite.redeemed_at = now
-    await db.flush()
-    await db.refresh(user)  # server defaults (can_invite)
-    return Verified(user=user, is_new=True)
+    return Verified(user=joined, is_new=True)

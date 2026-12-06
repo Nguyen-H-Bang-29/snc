@@ -5,6 +5,9 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
+from snc.errors import ApiError
+from snc.routers._common import not_implemented
+
 PROBLEM = "application/problem+json"
 
 
@@ -117,8 +120,8 @@ async def test_unknown_route_is_404_problem(client: AsyncClient) -> None:
     assert resp.json()["code"] == "not_found"
 
 
-async def test_unimplemented_public_endpoint_is_501(client: AsyncClient) -> None:
-    resp = await client.get("/api/invites/lookup/some-token")
+def test_scaffold_stub_raises_501() -> None:
+    with pytest.raises(ApiError) as exc:
+        not_implemented()
 
-    assert resp.status_code == 501
-    assert resp.json()["code"] == "not_implemented"
+    assert (exc.value.status, exc.value.code) == (501, "not_implemented")

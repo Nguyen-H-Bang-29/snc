@@ -36,6 +36,7 @@ class Principal:
     path: str
     is_root: bool
     can_invite: bool
+    session_hash: bytes  # SHA-256 of the cookie token (logout, "sign out other sessions")
 
 
 def set_session_cookie(response: Response, token: str) -> None:
@@ -77,6 +78,15 @@ async def end_sessions(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(delete(Session).where(Session.user_id == user_id))
 
 
+async def end_other_sessions(db: AsyncSession, user_id: UUID, keep: bytes) -> None:
+    """Sign the user out everywhere except the session making the request (SPEC §4 Password)."""
+    await db.execute(delete(Session).where(Session.user_id == user_id, Session.token_hash != keep))
+
+
+async def end_session(db: AsyncSession, token_hash: bytes) -> None:
+    await db.execute(delete(Session).where(Session.token_hash == token_hash))
+
+
 async def current_principal(
     db: DbSession,
     response: Response,
@@ -111,6 +121,7 @@ async def current_principal(
         path=row.path,
         is_root=row.parent_id is None,
         can_invite=row.can_invite,
+        session_hash=token_hash,
     )
 
 

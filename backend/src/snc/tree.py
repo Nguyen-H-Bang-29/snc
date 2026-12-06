@@ -13,7 +13,7 @@ Paths are ltree label paths (``u1.u7``). Two predicates matter:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -22,9 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from snc.errors import ApiError
-from snc.models import Invite, InvitePlacement, Session, User
-from snc.settings import INVITE_TTL_SECONDS
-from snc.tokens import hash_token, new_token
+from snc.models import Session, User
 
 
 class Caller(Protocol):
@@ -166,29 +164,3 @@ async def set_can_invite(
     await db.flush()
     (node,) = await tree_nodes(db, caller, only=target.id)
     return node
-
-
-async def create_invite(
-    db: AsyncSession, caller: Caller, placement: InvitePlacement
-) -> tuple[Invite, str]:
-    """Insert a single-use invite; returns the row and the raw token (only its hash is stored).
-
-    Placement is decided now but applied at redemption: ``peer`` places the invitee under the
-    inviter's parent, which root does not have (422).
-    """
-    if not caller.can_invite:
-        raise ApiError(403, "cannot_invite")
-    if placement == "peer" and caller.is_root:
-        raise ApiError(422, "validation_failed", "Root has no parent, so it cannot invite peers.")
-    token = new_token()
-    now = datetime.now(UTC)
-    invite = Invite(
-        token_hash=hash_token(token),
-        inviter_id=caller.user_id,
-        placement=placement,
-        expires_at=now + timedelta(seconds=INVITE_TTL_SECONDS),
-        created_at=now,
-    )
-    db.add(invite)
-    await db.flush()
-    return invite, token
