@@ -14,7 +14,47 @@ Rules
 
 ## Open
 
-_(none)_
+### F5 · main/contract · weekly copies need a series reference for batch edit (2026-12-06)
+- **From** backend (asked by the user) · **Owner** main, then backend + frontend
+- **Problem** B1 `repeat_weeks` and B2 `repeatEvent` create independent copies (SPEC §3 B1: "no series").
+  Moving the weekly badminton from 19:00 to 19:30, changing the court or cancelling the rest of the
+  run means editing every copy by hand (seed data: 5 badminton copies).
+- **Proposal** (needs a SPEC/openapi change on `main`; not started, `main` is mid-edit):
+  - `events.series_id uuid null`. Copies made by `repeat_weeks` share a new series id; `repeatEvent` puts
+    the copy in the source's series (giving the source one if it has none). Existing copies stay
+    `null`: they can't be told apart from look-alike one-offs reliably.
+  - `Event.series_id: Uuid | null`, so the UI knows when to ask about scope.
+  - `updateEvent` and `cancelEvent` take `?scope=this|following` (default `this`). `following` = this event and
+    every later, not-cancelled event in the series **hosted by the caller** (a repeat by someone else is
+    theirs to edit). Fields apply to each; `starts_at` applies as the **shift** from this event's old
+    time, so dates keep their weekly spacing. Capacity follows B4 per event (raise promotes, lower
+    never demotes). Response unchanged (this event); the client refetches lists.
+  - No "all, including past": past occurrences are history.
+- **For frontend** When `series_id` is set, Edit and Cancel open a sheet: "Chỉ buổi này" / "Buổi này và
+  các buổi sau" (default the first). Nothing to build until the contract lands; this is the heads-up.
+
+### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
+- **From** backend · **Owner** frontend
+- **Evidence** `src/routes/+page.svelte:39-40` use `＋` (U+FF0B FULLWIDTH PLUS SIGN). The system stack
+  (`tokens.css` `--font`) has no CJK face, so Android/Windows pick a fallback (Noto Sans CJK, Yu Gothic…)
+  for that glyph alone, with a different width and baseline. `‹ ›` (U+2039/203A) are in every Latin
+  font and are fine. `static/icon.svg` draws its "S" with `font-family="system-ui"`, so the favicon
+  differs per platform.
+- **Expected** Inline SVG icons (stroke = `currentColor`, `aria-hidden` kept as now), and the "S" in
+  `icon.svg` converted to a path.
+- **Meanwhile** Cosmetic only; a11y labels are correct.
+
+### F3 · frontend · PNG app icons have transparent corners (2026-12-06)
+- **From** backend · **Owner** frontend
+- **Evidence** Pixel (0,0) and (2,2) are RGBA `(0,0,0,0)` in `static/icon-180.png`, `icon-192.png` and
+  `icon-512.png` (the rounded rect is baked in). iOS fills transparency in `apple-touch-icon` with black, so
+  the home-screen icon gets black corners. `manifest.webmanifest` also lists `icon-512.png` as
+  `purpose: maskable`, which must be full-bleed (W3C Manifest §icon purpose; safe zone = centre circle of
+  40 % radius), so Android masks show the transparent corners.
+- **Expected** Full-bleed square PNGs (no rounding, no alpha) for 180 and the maskable 512; keep the
+  rounded SVG for the favicon if wanted.
+- **Meanwhile** Only visible after "Add to Home Screen".
+
 
 ## Resolved
 
