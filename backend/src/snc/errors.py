@@ -47,6 +47,8 @@ ProblemCode = Literal[
     "credentials_invalid",
     "email_taken",
     "reset_invalid",
+    "impersonation_forbidden",
+    "not_impersonating",
 ]
 
 # Scaffolding-only status for unimplemented handlers. Not in the contract; must be gone

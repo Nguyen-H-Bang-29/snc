@@ -168,6 +168,23 @@ class PasswordReset(Base):
     created_at: Mapped[datetime] = _now()
 
 
+class Impersonation(Base):
+    """SPEC §4 Impersonation: the audit trail of a manager acting as a member (A10)."""
+
+    __tablename__ = "impersonations"
+    __table_args__ = (
+        CheckConstraint("actor_id <> target_id", name="not_self"),
+        Index(None, "target_id", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    actor_id: Mapped[uuid.UUID] = _user_fk()
+    target_id: Mapped[uuid.UUID] = _user_fk()
+    started_at: Mapped[datetime] = _now()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = _ts_null()
+
+
 class Session(Base):
     __tablename__ = "sessions"
 
@@ -178,6 +195,10 @@ class Session(Base):
     created_at: Mapped[datetime] = _now()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = _now()
+    # Set on the target's session while a manager impersonates them (never slides).
+    impersonation_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("impersonations.id", ondelete="CASCADE"), index=True
+    )
 
 
 class EmailOtp(Base):

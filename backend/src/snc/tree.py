@@ -117,7 +117,7 @@ async def tree_nodes(
 
 
 # ---------------------------------------------------------------- mutations
-async def _managed_target(
+async def managed_target(
     db: AsyncSession, caller: Caller, target_id: UUID, *, cutting: bool = False
 ) -> User:
     """Load ``target_id`` and enforce the manage rule. Order: 404, then (for cut) root 409,
@@ -135,7 +135,7 @@ async def _managed_target(
 async def cut(db: AsyncSession, caller: Caller, target_id: UUID) -> None:
     """Revoke ``target`` and end every session in its subtree. Idempotent: an existing
     ``revoked_at`` is kept, so the tree shows when the node was first cut."""
-    target = await _managed_target(db, caller, target_id, cutting=True)
+    target = await managed_target(db, caller, target_id, cutting=True)
     await db.execute(
         update(User)
         .where(User.id == target.id, User.revoked_at.is_(None))
@@ -148,7 +148,7 @@ async def cut(db: AsyncSession, caller: Caller, target_id: UUID) -> None:
 async def uncut(db: AsyncSession, caller: Caller, target_id: UUID) -> None:
     """Clear ``target``'s own revocation. Descendants regain access unless another ancestor is
     still cut (activeness is recomputed from paths, nothing is copied down). Idempotent."""
-    target = await _managed_target(db, caller, target_id)
+    target = await managed_target(db, caller, target_id)
     await db.execute(
         update(User)
         .where(User.id == target.id, User.revoked_at.is_not(None))
@@ -159,7 +159,7 @@ async def uncut(db: AsyncSession, caller: Caller, target_id: UUID) -> None:
 async def set_can_invite(
     db: AsyncSession, caller: Caller, target_id: UUID, *, can_invite: bool
 ) -> NodeView:
-    target = await _managed_target(db, caller, target_id)
+    target = await managed_target(db, caller, target_id)
     target.can_invite = can_invite
     await db.flush()
     (node,) = await tree_nodes(db, caller, only=target.id)

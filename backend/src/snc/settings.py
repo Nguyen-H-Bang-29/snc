@@ -9,6 +9,7 @@ from pydantic import DirectoryPath, Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SESSION_COOKIE: Final = "__Host-snc_session"
+IMPERSONATOR_COOKIE: Final = "__Host-snc_impersonator"  # SPEC §4 Impersonation
 SESSION_TTL_SECONDS: Final = 30 * 24 * 3600  # SPEC §3 A3: 30-day sliding
 INVITE_TTL_SECONDS: Final = 7 * 24 * 3600  # SPEC §3 A1
 API_PREFIX: Final = "/api"

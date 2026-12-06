@@ -2,32 +2,36 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from snc import invites, otp, password_auth, password_reset, tree
+from snc import impersonation, invites, otp, password_auth, password_reset, tree
 from snc.auth import (
     CurrentUser,
     Principal,
+    clear_impersonator_cookie,
     clear_session_cookie,
     end_other_sessions,
     end_session,
     end_sessions,
     issue_session,
+    set_session_cookie,
 )
 from snc.client_ip import ip_budget
 from snc.db import DbSession
-from snc.errors import ApiError
+from snc.errors import ApiError, problem_response
 from snc.mail.deps import BackgroundSessions, Mailer, Relay
 from snc.models import User
 from snc.ratelimit import SlidingWindow
 from snc.routers._common import AppSettings, not_implemented
 from snc.schemas.common import UserRef
 from snc.schemas.identity import (
+    Impersonation,
     Invite,
     InviteCreate,
     InviteCreated,
@@ -46,7 +50,7 @@ from snc.schemas.identity import (
     TreeNode,
     UserPatch,
 )
-from snc.settings import Settings
+from snc.settings import IMPERSONATOR_COOKIE, SESSION_COOKIE, Settings
 from snc.tree import active_clause
 
 router = APIRouter()
@@ -57,6 +61,15 @@ async def _me(db: AsyncSession, me: Principal) -> User:
     if user is None:  # deleted between auth and here; users are never deleted in v1
         raise ApiError(401, "unauthenticated")
     return user
+
+
+def _me_view(user: User, me: Principal) -> Me:
+    """``Me`` with the impersonation banner data (SPEC §4 Impersonation)."""
+    by = me.impersonator
+    return Me.from_user(
+        user,
+        None if by is None else UserRef(id=by.user_id, display_name=by.display_name, active=True),
+    )
 
 
 def _failures(request: Request) -> SlidingWindow:
@@ -190,14 +203,16 @@ async def redeem_password_reset(
     "/auth/logout", tags=["auth"], operation_id="logout", status_code=204, response_class=Response
 )
 async def logout(me: CurrentUser, db: DbSession, response: Response) -> None:
+    impersonation.forbid(me)  # SPEC §4: Thoát (endImpersonation), not logout
     await end_session(db, me.session_hash)
     clear_session_cookie(response)
+    clear_impersonator_cookie(response)
 
 
 # ---------------------------------------------------------------- me
 @router.get("/me", tags=["me"], operation_id="getMe")
 async def get_me(me: CurrentUser, db: DbSession) -> Me:
-    return Me.from_user(await _me(db, me))
+    return _me_view(await _me(db, me), me)
 
 
 @router.patch("/me", tags=["me"], operation_id="updateMe")
@@ -208,7 +223,7 @@ async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     if body.display_name is not None:
         user.display_name = body.display_name
         await db.flush()
-    return Me.from_user(user)
+    return _me_view(user, me)
 
 
 @router.put(
@@ -219,6 +234,7 @@ async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     response_class=Response,
 )
 async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession, request: Request) -> None:
+    impersonation.forbid(me)
     user = await _me(db, me)
     await password_auth.change(
         db, _failures(request), user, body.current_password, body.new_password
@@ -366,10 +382,69 @@ async def get_pay_qr(id: UUID, me: CurrentUser, db: DbSession) -> Response:
 async def create_password_reset(
     id: UUID, me: CurrentUser, db: DbSession, settings: AppSettings
 ) -> PasswordResetCreated:
+    impersonation.forbid(me)
     row, token = await password_reset.create(db, me, id)
     return PasswordResetCreated(
         url=f"{settings.public_base_url.rstrip('/')}/r/{token}", expires_at=row.expires_at
     )
+
+
+@router.post("/users/{id}/impersonate", tags=["tree"], operation_id="impersonateUser")
+async def impersonate_user(
+    id: UUID,
+    me: CurrentUser,
+    db: DbSession,
+    response: Response,
+    own_token: Annotated[str, Cookie(alias=SESSION_COOKIE)],
+) -> Me:
+    started = await impersonation.start(db, me, id)
+    actor = await _me(db, me)
+    set_session_cookie(response, own_token, name=IMPERSONATOR_COOKIE)
+    set_session_cookie(response, started.token, max_age=int(impersonation.TTL.total_seconds()))
+    return Me.from_user(
+        started.target, UserRef(id=actor.id, display_name=actor.display_name, active=True)
+    )
+
+
+@router.post(
+    "/auth/impersonation/end", tags=["auth"], operation_id="endImpersonation", response_model=Me
+)
+async def end_impersonation(
+    db: DbSession,
+    actor_token: Annotated[str | None, Cookie(alias=IMPERSONATOR_COOKIE)] = None,
+    session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+) -> Me | Response:
+    """Returned (not raised) 401 so the ending commits and both cookies are cleared."""
+    if not actor_token:
+        raise ApiError(409, "not_impersonating")
+    actor = await impersonation.end(db, actor_token, session_token)
+    if actor == "foreign":
+        stale = problem_response(409, "not_impersonating")
+        clear_impersonator_cookie(stale)
+        return stale
+    if actor == "gone":
+        gone = problem_response(401, "unauthenticated")
+        clear_session_cookie(gone)
+        clear_impersonator_cookie(gone)
+        return gone
+    user = await _me(db, actor)
+    resp = Response(content=Me.from_user(user).model_dump_json(), media_type="application/json")
+    set_session_cookie(resp, actor_token)
+    clear_impersonator_cookie(resp)
+    return resp
+
+
+@router.get("/me/impersonations", tags=["me"], operation_id="listMyImpersonations")
+async def list_my_impersonations(me: CurrentUser, db: DbSession) -> list[Impersonation]:
+    return [
+        Impersonation(
+            actor=UserRef(id=r.actor_id, display_name=r.actor_name, active=r.actor_active),
+            started_at=r.started_at,
+            expires_at=r.expires_at,
+            ended_at=r.ended_at,
+        )
+        for r in await impersonation.of_target(db, me.user_id)
+    ]
 
 
 # ---------------------------------------------------------------- users directory
