@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.10** (2026-12-06: OTP mail sent in the background; 503 only while the relay is known down;
+Status: **draft v0.11** (2026-12-06: hosting on Fly.io at `https://snc.sarl`, self-run Postgres; per-IP limit numbers and
+client-IP source; Google sign-in optional and off this iteration;
+v0.10: OTP mail sent in the background; 503 only while the relay is known down;
 v0.9: password login + manager-issued reset links, so email is not a single point of failure;
 v0.8: weekly repeat on create, home = calendar + debts, secondary in Me;
 v0.7: no event end time, RSVP cutoff or late-leave this iteration;
@@ -36,7 +38,7 @@ details, sign-out) live in **Me**.
 | Payment status | `unpaid` / `paid`; **either** debtor or creditor may set it. Every change is logged. |
 | Locale | Vietnamese UI only, VND only, display tz `Asia/Ho_Chi_Minh`. Code/identifiers in English. |
 | Notifications | None in v1. Share links/text into existing Zalo/Messenger groups. |
-| Hosting | One VPS, Docker Compose: Caddy + API + Postgres. Same origin for SPA and API. |
+| Hosting | Fly.io, region `sin`: one app (the API also serves the SPA build) + one self-run Postgres 16 Machine with a volume, on Fly's private network. Same origin `https://snc.sarl` for SPA and API. |
 
 ## 2. Actors
 
@@ -115,7 +117,9 @@ Every authenticated request checks `active(user)` — revocation is immediate. N
 
 **OTP.** 6 digits, stored hashed, 10 min TTL, max 5 attempts, ≤ 5 sends/email/hour and per-IP limit.
 OTP and Google login only succeed for an existing active user **or** with a valid invite token.
-Google: require `email_verified = true`; bind `google_sub` on first login.
+Google: require `email_verified = true`; bind `google_sub` on first login. Google is **optional**: when
+`SNC_GOOGLE_CLIENT_ID` is unset, `googleStart` and `googleCallback` return 404 `not_found`, and the frontend hides the
+button (build-time flag `PUBLIC_GOOGLE_ENABLED`). The current iteration ships with OTP and password only.
 
 **Password.** Any of Google, OTP or password signs in; none depends on the others. Hash with **Argon2id**
 (RFC 9106 §4, second recommended option: m = 64 MiB, t = 3, p = 1; parameters stored in the PHC string so they can
@@ -126,6 +130,12 @@ Throttle: 10 failures / account / 15 min and the per-IP limit → 429 with `Retr
 valid invite; the email is then *unverified* (`email_verified_at` null) until the first OTP or Google login with it.
 Signing up with an email that already has an account → 409 `email_taken` (only invite holders can probe this).
 Setting, changing or resetting a password deletes all of the user's other sessions.
+
+**Per-IP limit.** One shared budget for `otp/request`, `otp/verify`, `password/login` and `password/signup`:
+60 requests / IP / 15 min (sliding) → 429 with `Retry-After`. Deliberately loose: Vietnamese mobile carriers put
+many subscribers behind CGNAT, and members often sign in from the same venue Wi-Fi; the per-email and
+per-account limits above do the real work. Client IP = the `Fly-Client-IP` header (set by Fly's proxy) when
+`SNC_CLIENT_IP_HEADER=fly-client-ip`, otherwise the TCP peer address. `X-Forwarded-For` is never trusted.
 
 **Reset links.** `POST /users/{id}/password-reset` (manage rule, so root can reset anyone except itself; root
 recovers via Google/OTP). Token: 32 random bytes, stored as SHA-256, single use, 24 h, and a new one replaces any
@@ -238,7 +248,13 @@ preflight, which fails without CORS: the same defence holds.
   Authlib (OIDC), pytest + testcontainers-postgres. ruff + pyright strict.
 - `frontend/` — SvelteKit + TypeScript, `adapter-static` SPA, PWA manifest, types generated from
   `docs/openapi.yaml` via `openapi-typescript`. Vitest + Playwright.
-- `deploy/` — Docker Compose (caddy, api, postgres), Caddyfile, backup cron (`pg_dump`).
+- `deploy/` — Fly.io. `Dockerfile` (multi-stage: build the SPA, then the API image, which serves the SPA build as
+  static files with `200.html` fallback for non-`/api` paths; `/_app/immutable/*` cached immutable, everything else
+  `no-cache`), `fly.toml` for the app (region `sin`, TLS at Fly's proxy, cert for `snc.sarl` via `fly certs`,
+  Cloudflare DNS only), `db/fly.toml` for Postgres (official `postgres:16` image + volume, `ltree` + `citext`,
+  private network only), nightly `pg_dump` from a scheduled Machine to storage off Fly (destination TBD) on top of
+  Fly's daily volume snapshots. Migrations run as the release command (`alembic upgrade head`). Local dev keeps
+  `backend/compose.yaml`.
 - Worktrees: `~/projects/snc-backend` (branch `backend`), `~/projects/snc-frontend` (branch `frontend`).
 
 ## 8. Out of scope (v1)
