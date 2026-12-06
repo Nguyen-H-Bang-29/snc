@@ -10,7 +10,7 @@
 	let { value, label }: Props = $props();
 
 	// One path of 1×1 squares instead of {@html}: nothing from the payload reaches the markup.
-	const qr = $derived(encode(value, { ecc: 'M', border: 2 }));
+	const qr = $derived(encode(value, { ecc: 'M', border: 4 }));
 	const d = $derived(
 		qr.data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join('')
 	);

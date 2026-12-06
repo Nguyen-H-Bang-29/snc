@@ -4,7 +4,7 @@
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import BillForm from '#lib/components/BillForm.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { billFromEvent, blankBill } from '#lib/bills.js';
+	import { billFromEvent, blankBill, missingPeople } from '#lib/bills.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -13,6 +13,15 @@
 	const canReceive = $derived(data.me.bank !== null || data.me.pay_qr_url !== null);
 	const initial = $derived(
 		data.event === null ? blankBill(data.users, me) : billFromEvent(data.event, data.users, me)
+	);
+	const missing = $derived(
+		data.event === null
+			? []
+			: missingPeople(
+					data.event.roster.filter((r) => r.status === 'going').map((r) => r.user),
+					data.users,
+					me
+				)
 	);
 	const here = $derived(page.url.pathname + page.url.search);
 
@@ -39,6 +48,11 @@
 		{#if data.event !== null}
 			<p class="from">Từ sự kiện <a href="/events/{data.event.id}">{data.event.title}</a></p>
 		{/if}
+		{#if missing.length > 0}
+			<p class="missing" role="note">
+				Không thêm được {missing.join(', ')}: không còn là thành viên.
+			</p>
+		{/if}
 		{#key initial}
 			<BillForm {initial} creditorId={data.me.id} submitLabel="Tạo hoá đơn" onsubmit={create} />
 		{/key}
@@ -64,6 +78,11 @@
 		display: grid;
 		place-items: center;
 		text-decoration: none;
+	}
+	.missing {
+		margin: 0 0 var(--space-3);
+		color: var(--c-owe);
+		font-weight: 600;
 	}
 	.from {
 		margin: 0 0 var(--space-3);

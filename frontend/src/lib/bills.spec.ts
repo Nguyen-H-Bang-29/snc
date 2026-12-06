@@ -7,6 +7,7 @@ import {
 	caretAfterDigits,
 	exactTotal,
 	logText,
+	missingPeople,
 	parseVnd,
 	remindText,
 	toDraft,
@@ -163,6 +164,14 @@ describe('prefill', () => {
 			['u3', true, '200.000']
 		]);
 		expect(f.total).toBe('300.000');
+	});
+});
+
+describe('missingPeople', () => {
+	it('names people the form cannot list (no longer active members)', () => {
+		const gone = u('u9', 'Tú');
+		expect(missingPeople([users[1], gone, me], users, me)).toEqual(['Tú']);
+		expect(missingPeople([users[1]], users, me)).toEqual([]);
 	});
 });
 

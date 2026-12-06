@@ -6,6 +6,8 @@ export function errorMessage(e: unknown): string {
 	const wait =
 		e.retryAfter === null ? '' : ` sau ${Math.max(1, Math.ceil(e.retryAfter / 60))} phút`;
 	switch (e.code) {
+		case 'unauthenticated':
+			return 'Phiên đăng nhập đã hết. Đang chuyển đến trang đăng nhập…';
 		case 'otp_invalid':
 			return 'Mã không đúng hoặc đã hết hạn.';
 		case 'rate_limited':

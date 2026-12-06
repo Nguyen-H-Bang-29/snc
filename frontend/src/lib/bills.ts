@@ -13,6 +13,9 @@ export const BILL_LIMITS = {
 	vnd: 1_000_000_000_000
 } as const;
 
+/** Bills per list page (C8 "Xem thêm"). */
+export const BILLS_PAGE = 50;
+
 /** One person in the bill form. `amount` is the raw text of the exact-split input. */
 export interface BillRow {
 	readonly user: UserRef;
@@ -116,6 +119,19 @@ function rowsFor(
 		units: pick.get(user.id) ?? 1,
 		amount: ''
 	}));
+}
+
+/**
+ * People on the source (an event's going roster, or a bill being edited) who aren't active members
+ * any more: rowsFor can't list them, so they silently drop out. The page names them instead.
+ */
+export function missingPeople(
+	people: readonly UserRef[],
+	users: readonly UserRef[],
+	me: UserRef
+): string[] {
+	const active = new Set([me.id, ...users.map((u) => u.id)]);
+	return people.filter((p) => !active.has(p.id)).map((p) => p.display_name);
 }
 
 /** C1 standalone: the creditor is selected by default (SPEC §4 Money), nobody else yet. */

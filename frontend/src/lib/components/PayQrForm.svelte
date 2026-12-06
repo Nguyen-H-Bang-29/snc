@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
-	import { checkPayQr, qrCheckMessage } from '#lib/payQr.js';
+	import { PAY_QR_MAX_BYTES, checkPayQr, qrCheckMessage } from '#lib/payQr.js';
 
 	interface Props {
 		onsaved: (me: Schemas['Me']) => void;
@@ -28,6 +28,11 @@
 		picked = null;
 		const file = (e.currentTarget as HTMLInputElement).files?.[0];
 		if (file === undefined) return;
+		// Don't read a huge file into memory just to reject it.
+		if (file.size > PAY_QR_MAX_BYTES) {
+			message = qrCheckMessage('too_large');
+			return;
+		}
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		const check = checkPayQr(bytes);
 		if (!check.ok) {

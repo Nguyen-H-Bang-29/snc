@@ -17,15 +17,25 @@
 	let payment = $state<Schemas['SharePayment'] | null>(null);
 	let failed = $state(false);
 
-	// C2: how to pay, only while there is something to pay.
+	// C2: how to pay, only while there is something to pay. Reset first so another bill's QR never
+	// shows under this bill's creditor, and drop replies for a bill/share we've moved away from.
 	$effect(() => {
+		payment = null;
+		failed = false;
 		if (!unpaid) return;
 		const params = { path: { id: bill.id, debtor_id: share.debtor.id } };
-		failed = false;
+		let current = true;
 		unwrap(api.GET('/bills/{id}/shares/{debtor_id}/payment', { params })).then(
-			(p) => (payment = p),
-			() => (failed = true)
+			(p) => {
+				if (current) payment = p;
+			},
+			() => {
+				if (current) failed = true;
+			}
 		);
+		return () => {
+			current = false;
+		};
 	});
 </script>
 

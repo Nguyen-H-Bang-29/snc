@@ -58,7 +58,10 @@ function split(total: number, parts: Part[], mode: string, creditor: string) {
 }
 
 /** In-memory bills API. `as.id` switches the signed-in user mid-test. */
-async function fakeBills(page: Page, opts: { bank?: boolean; event?: Json } = {}) {
+async function fakeBills(
+	page: Page,
+	opts: { bank?: boolean; event?: Json; pageSize?: number } = {}
+) {
 	const as = { id: 'u1' };
 	const me: Record<string, Json> = {};
 	for (const id of Object.keys(PEOPLE)) {
@@ -83,7 +86,7 @@ async function fakeBills(page: Page, opts: { bank?: boolean; event?: Json } = {}
 	const sent: { method: string; path: string; body: unknown; type: string }[] = [];
 	let seq = 0;
 	/** qrNotFound: the next uploads have no readable QR (SPEC v0.17). */
-	const flags = { qrNotFound: false };
+	const flags = { qrNotFound: false, expired: false };
 	const now = () => new Date(Date.UTC(2026, 11, 6, 12, seq++)).toISOString();
 
 	const view = (b: Json & { shares: Share[]; log: Json[] }) => {
@@ -158,6 +161,7 @@ async function fakeBills(page: Page, opts: { bank?: boolean; event?: Json } = {}
 				return route.fulfill({ json: me[as.id] });
 			}
 			if (csrfRejected(req)) return route.fulfill(problem(415, 'unsupported_media_type'));
+			if (flags.expired) return route.fulfill(problem(401, 'unauthenticated'));
 			const m = /^\/api\/bills\/([^/]+)(\/.*)?$/.exec(path);
 			const b = m && m[1] !== 'preview' ? bills.get(m[1]) : undefined;
 			const k = `${req.method()} ${path.replace(/\/bills\/b\d+/, '/bills/:id').replace(/\/shares\/u\d+/, '/shares/:d')}`;
@@ -202,10 +206,15 @@ async function fakeBills(page: Page, opts: { bank?: boolean; event?: Json } = {}
 					bills.set(id, bill);
 					return route.fulfill({ status: 201, json: view(bill) });
 				}
-				case 'GET /api/bills':
+				case 'GET /api/bills': {
+					const all = [...bills.values()].reverse().map(view);
+					const size = opts.pageSize ?? all.length;
+					const from = Number(new URL(req.url()).searchParams.get('cursor') ?? 0);
+					const next = from + size < all.length ? String(from + size) : null;
 					return route.fulfill({
-						json: { items: [...bills.values()].map(view), next_cursor: null }
+						json: { items: all.slice(from, from + size), next_cursor: next }
 					});
+				}
 				case 'GET /api/bills/:id':
 					return b ? route.fulfill({ json: view(b) }) : route.fulfill(problem(404, 'not_found'));
 				case 'PUT /api/bills/:id': {
@@ -446,7 +455,11 @@ test('from an event: going attendees with their guests, host only if they went (
 		event: {
 			id: 'e1',
 			title: 'Cầu lông T7',
-			roster: [rsvp('u2', 'going', 2), rsvp('u3', 'waitlist')]
+			roster: [
+				rsvp('u2', 'going', 2),
+				rsvp('u3', 'waitlist'),
+				{ ...rsvp('u2', 'going'), user: { id: 'u9', display_name: 'Tú', active: false } }
+			]
 		}
 	});
 	await page.goto('/bills/new?event=e1');
@@ -455,4 +468,33 @@ test('from an event: going attendees with their guests, host only if they went (
 	await expect(page.getByRole('checkbox', { name: 'Lan' })).not.toBeChecked();
 	await expect(page.getByRole('checkbox', { name: 'An (bạn)' })).not.toBeChecked();
 	await expect(page.getByRole('group', { name: 'Số suất của Minh' })).toContainText('2');
+	await expect(page.getByRole('note')).toHaveText('Không thêm được Tú: không còn là thành viên.');
+});
+
+test('a mutation after the session ended goes to login and back here', async ({ page }) => {
+	const api = await fakeBills(page);
+	await page.goto('/bills/new');
+	await fillEqualBill(page);
+	await page.getByRole('button', { name: 'Tạo hoá đơn' }).click();
+	await expect(page).toHaveURL(/\/bills\/b1$/);
+	api.flags.expired = true;
+	await page.getByRole('button', { name: 'Minh đã trả' }).click();
+	await expect(page).toHaveURL(/\/login\?next=%2Fbills%2Fb1$/);
+});
+
+test('bill list: "Xem thêm" loads the next page', async ({ page }) => {
+	await fakeBills(page, { pageSize: 1 });
+	for (const title of ['Một', 'Hai']) {
+		await page.goto('/bills/new');
+		await fillEqualBill(page);
+		await page.getByLabel('Tên', { exact: true }).fill(title);
+		await page.getByRole('button', { name: 'Tạo hoá đơn' }).click();
+		await expect(page).toHaveURL(/\/bills\/b\d$/);
+	}
+	await page.goto('/bills');
+	await expect(page.getByRole('link', { name: /Hai/ })).toBeVisible();
+	await expect(page.getByRole('link', { name: /Một/ })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Xem thêm' }).click();
+	await expect(page.getByRole('link', { name: /Một/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Xem thêm' })).toHaveCount(0);
 });

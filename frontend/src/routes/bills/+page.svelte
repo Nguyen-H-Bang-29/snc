@@ -1,11 +1,39 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { api, unwrap } from '#lib/api/client.js';
+	import { errorMessage } from '#lib/api/messages.js';
+	import { BILLS_PAGE } from '#lib/bills.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import { stateLabel } from '#lib/bills.js';
 	import { formatDateTime, formatVnd } from '#lib/format.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	// Pages after the first are appended here; both reset when the filter reloads the data.
+	let bills = $derived(data.bills);
+	let cursor = $derived(data.cursor);
+	let loading = $state(false);
+	let message = $state<string | null>(null);
+
+	async function more(): Promise<void> {
+		if (cursor === null) return;
+		loading = true;
+		message = null;
+		try {
+			const page = await unwrap(
+				api.GET('/bills', {
+					params: { query: { include_settled: data.all, limit: BILLS_PAGE, cursor } }
+				})
+			);
+			bills = [...bills, ...page.items];
+			cursor = page.next_cursor;
+		} catch (e: unknown) {
+			message = errorMessage(e);
+		} finally {
+			loading = false;
+		}
+	}
 
 	async function toggleAll(e: Event): Promise<void> {
 		const checked = (e.currentTarget as HTMLInputElement).checked;
@@ -27,7 +55,7 @@
 	</label>
 
 	<ul>
-		{#each data.bills as b (b.id)}
+		{#each bills as b (b.id)}
 			{@const mine = b.creditor.id === data.me.id}
 			<li>
 				<a href="/bills/{b.id}" class="bill" class:done={b.state !== 'open'}>
@@ -59,7 +87,12 @@
 			<li class="empty">{data.all ? 'Chưa có hoá đơn nào.' : 'Không có hoá đơn nào đang mở.'}</li>
 		{/each}
 	</ul>
-	{#if data.more}<p class="hint">Chỉ hiện 100 hoá đơn mới nhất.</p>{/if}
+	{#if cursor !== null}
+		<button type="button" class="secondary" disabled={loading} onclick={more}>
+			{loading ? 'Đang tải…' : 'Xem thêm'}
+		</button>
+	{/if}
+	{#if message}<p class="error" role="alert">{message}</p>{/if}
 </main>
 
 <style>
@@ -141,8 +174,7 @@
 	.state.settled {
 		color: var(--c-court);
 	}
-	.empty,
-	.hint {
+	.empty {
 		color: var(--c-ink-soft);
 	}
 </style>
