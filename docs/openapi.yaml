@@ -579,8 +579,8 @@ paths:
       description: |
         Sets __Host-snc_session to a new 1 h, non-sliding session for the target and moves the caller's
         own session token into __Host-snc_impersonator. Returns the target's Me with impersonated_by set.
-        403 forbidden unless the caller manages the target; 403 impersonation_forbidden when the caller
-        is already impersonating.
+        403 forbidden unless the caller manages the target and the target is active; 403
+        impersonation_forbidden when the caller is already impersonating.
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:

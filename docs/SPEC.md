@@ -148,9 +148,10 @@ unused one. Redeeming requires the target to be active. The link carries no secr
 as sensitive as a session: the UI says to send it only to that person.
 
 **Impersonation (A10).** `POST /users/{id}/impersonate` requires the manage rule (so nobody impersonates root,
-themselves, an ancestor or a peer). It creates a session for the target linked to an `impersonations` row
+themselves, an ancestor or a peer) and an active target (a cut member: 403 `forbidden`). It creates a session for the target linked to an `impersonations` row
 (actor, target, started, expires = +1 h, **not** sliding) and moves the caller's own session token into a second cookie
-`__Host-snc_impersonator` (same attributes, 1 h). Every request on that session re-checks `active(target)` **and**
+`__Host-snc_impersonator` (same attributes and lifetime as a normal session cookie, so **Thoát** still works
+after the 1 h lapses). Every request on that session re-checks `active(target)` **and**
 `manages(actor, target)`, so cutting the actor or the target ends it at once. While impersonating, `setPassword`,
 `createPasswordReset`, `logout` and a nested `impersonate` return 403 `impersonation_forbidden`; everything else acts
 as the target, and `Me.impersonated_by` names the actor so the UI shows the banner. `POST /auth/impersonation/end`
