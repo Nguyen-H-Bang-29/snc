@@ -14,27 +14,6 @@ Rules
 
 ## Open
 
-### F11 · frontend · groups: show the group name (SPEC v0.18, openapi 0.18.0) (2026-12-06)
-- **From** main · **Owner** frontend
-- **Evidence** openapi 0.18.0 adds `GroupRef {id, name}` as the required `Me.group` and `InvitePublic.group`.
-- **Expected** Regenerate types. The invite landing page (`/i/[token]`) says who invites you **to which group**;
-  Me shows the group name. Nothing else changes: every list is already scoped by the server.
-- **Meanwhile** Nothing breaks until the backend sends the new fields.
-
-### F10 · backend · groups: isolation, per-group bill numbers, create-group (SPEC v0.18 §4 Groups) (2026-12-06)
-- **From** main · **Owner** backend
-- **Contract** SPEC v0.18 §4 *Groups* and *Bill numbers*, §5, §8; openapi 0.18.0 (`GroupRef`, `Me.group`,
-  `InvitePublic.group`, Conventions).
-- **Expected**
-  - Migration: `groups` table; one group (name from an argument or "SNC") for the existing tree; `group_id`
-    on users/events/bills filled from it; `last_bill_no` = max(`bills.no`); `unique(group_id, no)` replaces
-    the global sequence. Indexes on `group_id` (events with `starts_at`).
-  - Scope every listing and every id lookup to the caller's group; a foreign id behaves exactly like an unknown
-    one (404, or 422 for body ids such as bill participants).
-  - Isolation test matrix: a member of group B against group A's ids for every operation that takes one.
-  - `snc.admin create-root` becomes `create-group --name --root-email --root-name`.
-- **Meanwhile** Land it after the bills PR, which is where most of the new query sites are.
-
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
 - **Done** (by the backend session, with Bang's temporary token, 2026-12-06)
