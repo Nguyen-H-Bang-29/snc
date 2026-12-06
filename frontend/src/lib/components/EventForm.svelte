@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WeekChips from './WeekChips.svelte';
 	import { errorMessage } from '#lib/api/messages.js';
 	import {
 		LIMITS,
@@ -97,22 +98,13 @@
 	{#if capacityBad}<p class="hint bad">Từ 1 đến {LIMITS.capacity}.</p>{/if}
 
 	{#if withRepeat}
-		<fieldset>
-			<legend>Lặp lại hằng tuần</legend>
-			<div class="chips">
-				{#each REPEATS as r (r.value)}
-					<label class="chip">
-						<input type="radio" name="repeat" value={r.value} bind:group={repeat} />
-						{r.label}
-					</label>
-				{/each}
-			</div>
-			{#if repeat > 0}
-				<p class="hint">
-					Tạo thêm {repeat} buổi, mỗi buổi cách 7 ngày, cùng giờ. Mỗi buổi sửa/huỷ riêng.
-				</p>
-			{/if}
-		</fieldset>
+		<WeekChips name="repeat" legend="Lặp lại hằng tuần" options={REPEATS} bind:value={repeat} />
+		{#if repeat > 0}
+			<p class="hint">
+				Tạo thêm {repeat} buổi, mỗi buổi cách 7 ngày, cùng giờ. Khi sửa hoặc huỷ, bạn chọn chỉ một buổi
+				hay cả các buổi sau.
+			</p>
+		{/if}
 	{/if}
 
 	<details open={moreOpen}>
@@ -169,48 +161,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-	}
-	fieldset {
-		margin: 0;
-		padding: 0;
-		border: 0;
-	}
-	legend {
-		margin-bottom: var(--space-2);
-		font-size: var(--text-sm);
-		font-weight: 600;
-		color: var(--c-ink-soft);
-	}
-	.chips {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: var(--space-2);
-	}
-	.chip {
-		position: relative;
-		display: grid;
-		place-items: center;
-		min-height: var(--tap);
-		border-radius: 999px;
-		box-shadow: inset 0 0 0 2px var(--c-line);
-		background: var(--c-surface);
-		color: var(--c-ink);
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.chip input {
-		position: absolute;
-		opacity: 0;
-		pointer-events: none;
-	}
-	.chip:has(input:checked) {
-		background: var(--c-court);
-		box-shadow: none;
-		color: #fff;
-	}
-	.chip:has(input:focus-visible) {
-		outline: 3px solid var(--c-court);
-		outline-offset: 2px;
 	}
 	.hint {
 		margin: var(--space-2) 0 0;

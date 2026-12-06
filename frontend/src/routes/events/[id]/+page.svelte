@@ -3,7 +3,11 @@
 	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
+	import EditButton from '#lib/components/EditButton.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
+	import RepeatSheet from '#lib/components/RepeatSheet.svelte';
+	import ScopeSheet from '#lib/components/ScopeSheet.svelte';
+	import { scopeQuery, type EditScope } from '#lib/eventScope.js';
 	import Roster from '#lib/components/Roster.svelte';
 	import RsvpPanel from '#lib/components/RsvpPanel.svelte';
 	import { eventShareText, openSpots } from '#lib/eventShare.js';
@@ -17,6 +21,10 @@
 
 	const isHost = $derived(event.host.id === data.meId);
 	const cancelled = $derived(event.cancelled_at !== null);
+	/** SPEC v0.14: edits and cancels of a series first ask "this" or "this and following" (B9). */
+	const inSeries = $derived(event.series_id !== null);
+	let scopeSheet = $state(false);
+	let repeatSheet = $state(false);
 	const spots = $derived(openSpots(event));
 	const mapsUrl = $derived(
 		`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.location)}`
@@ -39,20 +47,34 @@
 		}
 	}
 
-	const path = $derived({ params: { path: { id: event.id } } });
-
-	// B2: copy +7 days with an empty roster; the caller becomes host.
-	const repeat = (): Promise<void> =>
+	// B2 (v0.15): append n weekly copies after the series' last open occurrence; go to the first.
+	const repeat = (weeks: number): Promise<void> =>
 		run(async () => {
-			const copy = await unwrap(api.POST('/events/{id}/repeat', path));
+			let copy;
+			try {
+				copy = await unwrap(
+					api.POST('/events/{id}/repeat', { params: { path: { id: event.id } }, body: { weeks } })
+				);
+			} finally {
+				repeatSheet = false; // an error shows on the page, under the actions
+			}
 			await goto(`/events/${copy.id}`);
 		});
 
-	const cancel = (): Promise<void> =>
+	const cancel = (scope: EditScope): Promise<void> =>
 		run(async () => {
-			event = await unwrap(api.POST('/events/{id}/cancel', path));
+			event = await unwrap(
+				api.POST('/events/{id}/cancel', {
+					params: { path: { id: event.id }, query: scopeQuery(scope) }
+				})
+			);
 			confirmCancel = false;
 		});
+
+	async function editWithScope(scope: EditScope): Promise<void> {
+		scopeSheet = false;
+		await goto(`/events/${event.id}/edit${scope === 'following' ? '?scope=following' : ''}`);
+	}
 
 	// B7: native share sheet (Zalo/Messenger) when available, else clipboard.
 	async function share(): Promise<void> {
@@ -84,8 +106,21 @@
 <main>
 	<header class="hero" class:cancelled>
 		{#if cancelled}<p class="banner">Đã huỷ</p>{/if}
-		<p class="activity">{event.activity}</p>
-		<h1>{event.title}</h1>
+		<p class="activity">{event.activity}{inSeries ? ' · Hằng tuần' : ''}</p>
+		<div class="title-row">
+			<h1>{event.title}</h1>
+			{#if isHost && !cancelled}
+				{#if inSeries}
+					<EditButton
+						label="Sửa sự kiện"
+						expanded={scopeSheet}
+						onclick={() => (scopeSheet = true)}
+					/>
+				{:else}
+					<EditButton label="Sửa sự kiện" href="/events/{event.id}/edit" />
+				{/if}
+			{/if}
+		</div>
 		<p class="when">
 			<time datetime={event.starts_at}>
 				{formatDayKey(dayKey(event.starts_at))} · <strong>{formatTime(event.starts_at)}</strong>
@@ -121,30 +156,56 @@
 		<a class="secondary" href="/api/events/{event.id}/ics" download data-sveltekit-reload>
 			Thêm vào lịch
 		</a>
-		<button type="button" class="secondary" disabled={busy} onclick={repeat}>
-			Lặp lại tuần sau
+		<button type="button" class="secondary" disabled={busy} onclick={() => (repeatSheet = true)}>
+			Lặp lại…
 		</button>
-		{#if isHost && !cancelled}
-			<a class="secondary" href="/events/{event.id}/edit">Sửa</a>
-		{/if}
 	</nav>
 	{#if shared}<p class="notice" role="status">{shared}</p>{/if}
 
 	{#if isHost && !cancelled}
 		{#if confirmCancel}
 			<div class="confirm">
-				<p>Huỷ sự kiện này? Mọi người vẫn thấy nó, được đánh dấu đã huỷ.</p>
-				<div class="pair">
-					<button
-						type="button"
-						class="secondary"
-						disabled={busy}
-						onclick={() => (confirmCancel = false)}
-					>
-						Thôi
-					</button>
-					<button type="button" class="danger" disabled={busy} onclick={cancel}>Huỷ sự kiện</button>
-				</div>
+				<p>
+					Huỷ {inSeries ? 'sự kiện lặp lại' : 'sự kiện này'}? Mọi người vẫn thấy nó, được đánh dấu
+					đã huỷ.
+				</p>
+				{#if inSeries}
+					<div class="stack">
+						<button type="button" class="danger" disabled={busy} onclick={() => cancel('this')}>
+							Chỉ buổi này
+						</button>
+						<button
+							type="button"
+							class="danger outline"
+							disabled={busy}
+							onclick={() => cancel('following')}
+						>
+							Buổi này và các buổi sau
+						</button>
+						<button
+							type="button"
+							class="link"
+							disabled={busy}
+							onclick={() => (confirmCancel = false)}
+						>
+							Thôi
+						</button>
+					</div>
+				{:else}
+					<div class="pair">
+						<button
+							type="button"
+							class="secondary"
+							disabled={busy}
+							onclick={() => (confirmCancel = false)}
+						>
+							Thôi
+						</button>
+						<button type="button" class="danger" disabled={busy} onclick={() => cancel('this')}>
+							Huỷ sự kiện
+						</button>
+					</div>
+				{/if}
 			</div>
 		{:else}
 			<button type="button" class="link danger-link" onclick={() => (confirmCancel = true)}>
@@ -154,6 +215,21 @@
 	{/if}
 	{#if message}<p class="error" role="alert">{message}</p>{/if}
 </main>
+
+<RepeatSheet
+	open={repeatSheet}
+	{inSeries}
+	{busy}
+	onconfirm={repeat}
+	onclose={() => (repeatSheet = false)}
+/>
+
+<ScopeSheet
+	open={scopeSheet}
+	title="Sửa sự kiện lặp lại"
+	onchoose={editWithScope}
+	onclose={() => (scopeSheet = false)}
+/>
 
 <style>
 	main {
@@ -250,6 +326,16 @@
 		grid-template-columns: 1fr 1fr;
 		gap: var(--space-2);
 	}
+	/* An odd last action spans the row instead of leaving a hole. */
+	.actions > :last-child:nth-child(odd) {
+		grid-column: span 2;
+	}
+	.title-row {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
 	.actions a {
 		display: grid;
 		place-items: center;
@@ -274,6 +360,20 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: var(--space-2);
+	}
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.stack .link {
+		align-self: center;
+		min-height: var(--tap);
+	}
+	.outline {
+		background: transparent;
+		box-shadow: inset 0 0 0 2px #b91c1c;
+		color: #b91c1c;
 	}
 	.danger-link {
 		align-self: flex-start;

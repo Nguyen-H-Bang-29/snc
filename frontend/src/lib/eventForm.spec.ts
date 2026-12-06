@@ -17,6 +17,7 @@ const event: Schemas['Event'] = {
 	starts_at: '2026-12-12T12:00:00Z', // 19:00 local
 	location: 'Sân Tao Đàn',
 	capacity: 12,
+	series_id: null,
 	going_units: 0,
 	waitlist_count: 0,
 	cancelled_at: null,

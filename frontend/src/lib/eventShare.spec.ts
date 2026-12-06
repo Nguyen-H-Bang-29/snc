@@ -19,6 +19,7 @@ const event = (over: Partial<Schemas['Event']> = {}): Schemas['Event'] => ({
 	starts_at: '2026-12-12T12:00:00Z',
 	location: 'Sân Tao Đàn',
 	capacity: 4,
+	series_id: null,
 	going_units: 3,
 	waitlist_count: 1,
 	cancelled_at: null,
