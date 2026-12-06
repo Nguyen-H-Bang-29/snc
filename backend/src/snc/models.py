@@ -26,6 +26,7 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import CITEXT, JSONB, UUID
 from sqlalchemy.dialects.postgresql.base import ischema_names
@@ -99,6 +100,9 @@ class User(Base):
         CheckConstraint("(parent_id IS NULL) = (invited_by IS NULL)", name="parent_iff_inviter"),
         CheckConstraint("(pay_qr IS NULL) = (pay_qr_type IS NULL)", name="pay_qr_all_or_none"),
         CheckConstraint("pay_qr_type IN ('image/png', 'image/jpeg')", name="pay_qr_type_enum"),
+        CheckConstraint(
+            "(password_hash IS NULL) = (password_set_at IS NULL)", name="password_set_together"
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -118,6 +122,11 @@ class User(Base):
     # deferred: up to 1 MiB; never load it with the row (tree/directory queries).
     pay_qr: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     pay_qr_type: Mapped[str | None] = mapped_column(Text)
+    # Argon2id PHC string (SPEC §4 Password); parameters live in the string itself.
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    password_set_at: Mapped[datetime | None] = _ts_null()
+    # Null after password signup until the first OTP or Google login with this email.
+    email_verified_at: Mapped[datetime | None] = _ts_null()
     created_at: Mapped[datetime] = _now()
 
 
@@ -133,6 +142,29 @@ class Invite(Base):
     redeemed_by: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
     redeemed_at: Mapped[datetime | None] = _ts_null()
     revoked_at: Mapped[datetime | None] = _ts_null()
+    created_at: Mapped[datetime] = _now()
+
+
+class PasswordReset(Base):
+    """Manager-issued one-time reset link (SPEC §4 Reset links). At most one unused per user."""
+
+    __tablename__ = "password_resets"
+    __table_args__ = (
+        Index(
+            "ix_password_resets_one_live_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("consumed_at IS NULL"),
+        ),
+    )
+
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    created_by: Mapped[uuid.UUID] = _user_fk()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = _ts_null()
     created_at: Mapped[datetime] = _now()
 
 

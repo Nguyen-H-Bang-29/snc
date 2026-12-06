@@ -44,6 +44,9 @@ ProblemCode = Literal[
     "internal_error",
     "service_unavailable",
     "email_unavailable",
+    "credentials_invalid",
+    "email_taken",
+    "reset_invalid",
 ]
 
 # Scaffolding-only status for unimplemented handlers. Not in the contract; must be gone

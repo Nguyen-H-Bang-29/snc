@@ -12,7 +12,8 @@ from typing import Annotated, Final
 from uuid import UUID
 
 from fastapi import Cookie, Depends, Response
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from snc.db import DbSession
 from snc.errors import ApiError
@@ -52,6 +53,28 @@ def set_session_cookie(response: Response, token: str) -> None:
 
 def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+
+
+async def issue_session(db: AsyncSession, response: Response, user_id: UUID) -> None:
+    """Create a session row and set its cookie (sign-in by any method)."""
+    token = new_token()
+    now = datetime.now(UTC)
+    db.add(
+        Session(
+            token_hash=hash_token(token),
+            user_id=user_id,
+            created_at=now,
+            last_seen_at=now,
+            expires_at=now + timedelta(seconds=SESSION_TTL_SECONDS),
+        )
+    )
+    await db.flush()
+    set_session_cookie(response, token)
+
+
+async def end_sessions(db: AsyncSession, user_id: UUID) -> None:
+    """Sign the user out everywhere (SPEC §4: setting or resetting a password)."""
+    await db.execute(delete(Session).where(Session.user_id == user_id))
 
 
 async def current_principal(

@@ -7,9 +7,11 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from snc import tree
-from snc.auth import CurrentUser
+from snc import password_reset, tree
+from snc.auth import CurrentUser, end_sessions, issue_session
 from snc.db import DbSession
+from snc.errors import ApiError
+from snc.models import User
 from snc.routers._common import AppSettings, not_implemented
 from snc.schemas.common import UserRef
 from snc.schemas.identity import (
@@ -22,6 +24,12 @@ from snc.schemas.identity import (
     MePatch,
     OtpRequest,
     OtpVerify,
+    PasswordLogin,
+    PasswordResetCreated,
+    PasswordResetInfo,
+    PasswordResetRedeem,
+    PasswordSet,
+    PasswordSignup,
     TreeNode,
     UserPatch,
 )
@@ -73,6 +81,39 @@ async def google_callback(
     not_implemented()
 
 
+@router.post("/auth/password/login", tags=["auth"], operation_id="passwordLogin")
+async def password_login(body: PasswordLogin, db: DbSession, response: Response) -> LoginResult:
+    not_implemented()
+
+
+@router.post("/auth/password/signup", tags=["auth"], operation_id="passwordSignup", status_code=201)
+async def password_signup(body: PasswordSignup, db: DbSession, response: Response) -> LoginResult:
+    not_implemented()
+
+
+@router.get("/auth/password-reset/{token}", tags=["auth"], operation_id="lookupPasswordReset")
+async def lookup_password_reset(token: str, db: DbSession, response: Response) -> PasswordResetInfo:
+    # The token is in the URL (SPEC route): keep it out of caches and Referer headers.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    view = await password_reset.lookup(db, token)
+    return PasswordResetInfo(
+        display_name=view.user.display_name,
+        created_by=view.created_by_name,
+        expires_at=view.expires_at,
+    )
+
+
+@router.post("/auth/password-reset", tags=["auth"], operation_id="redeemPasswordReset")
+async def redeem_password_reset(
+    body: PasswordResetRedeem, db: DbSession, response: Response
+) -> LoginResult:
+    user = await password_reset.redeem(db, body.token, body.new_password)
+    await end_sessions(db, user.id)
+    await issue_session(db, response, user.id)
+    return LoginResult(me=Me.from_user(user), is_new=False)
+
+
 @router.post(
     "/auth/logout", tags=["auth"], operation_id="logout", status_code=204, response_class=Response
 )
@@ -83,11 +124,25 @@ async def logout(me: CurrentUser, db: DbSession, response: Response) -> None:
 # ---------------------------------------------------------------- me
 @router.get("/me", tags=["me"], operation_id="getMe")
 async def get_me(me: CurrentUser, db: DbSession) -> Me:
-    not_implemented()
+    user = await db.get(User, me.user_id)
+    if user is None:  # deleted between auth and here; users are never deleted in v1
+        raise ApiError(401, "unauthenticated")
+    return Me.from_user(user)
 
 
 @router.patch("/me", tags=["me"], operation_id="updateMe")
 async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
+    not_implemented()
+
+
+@router.put(
+    "/me/password",
+    tags=["me"],
+    operation_id="setPassword",
+    status_code=204,
+    response_class=Response,
+)
+async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession) -> None:
     not_implemented()
 
 
@@ -199,6 +254,21 @@ async def uncut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
 @router.get("/users/{id}/pay-qr", tags=["users"], operation_id="getPayQr", response_class=Response)
 async def get_pay_qr(id: UUID, me: CurrentUser, db: DbSession) -> Response:
     not_implemented()
+
+
+@router.post(
+    "/users/{id}/password-reset",
+    tags=["tree"],
+    operation_id="createPasswordReset",
+    status_code=201,
+)
+async def create_password_reset(
+    id: UUID, me: CurrentUser, db: DbSession, settings: AppSettings
+) -> PasswordResetCreated:
+    row, token = await password_reset.create(db, me, id)
+    return PasswordResetCreated(
+        url=f"{settings.public_base_url.rstrip('/')}/r/{token}", expires_at=row.expires_at
+    )
 
 
 # ---------------------------------------------------------------- users directory

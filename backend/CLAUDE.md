@@ -22,6 +22,9 @@ uv run alembic check                  # models ↔ migrations drift
 - `middleware.py` 415 guard (CSRF, SPEC §6); only `PUT /me/pay-qr` takes image/png|jpeg (`_EXCEPTIONS`) · `auth.py` session cookie → `Principal`
 - `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut,
   invites · `tokens.py` random token + SHA-256 at rest
+- `passwords.py` Argon2id hash/verify (+ `*_async`, threadpool) and NIST policy; tests patch
+  `passwords.PARAMS = TEST_PARAMS` · `password_reset.py` manager-issued links (SPEC §4)
+- `data/` package data (common-password list; provenance in `data/README.md`)
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)
 - `models.py` ORM (SPEC §5) · `schemas/` wire models (mirror `components.schemas`)
 - `routers/` one function per OpenAPI operation; `operation_id` must equal the spec's
@@ -44,3 +47,36 @@ uv run alembic check                  # models ↔ migrations drift
   `service_unavailable`. `DbSession` uses `scope="function"` so COMMIT failures reach the client.
   OTP send: `mail.deps.delivery_problem()` (transient → 503 `email_unavailable`, permanent → 204).
 - Never log subjects/bodies (OTP codes) or full addresses; use `mask_address`.
+
+## Integrations & environment (state as of 2026-12-06)
+
+Secrets come only from env / `.env` (git-ignored, mode 600). Never commit them or echo them in logs.
+
+**Mail (OTP) — provisioned, verified.**
+- Provider: Resend, sending domain `mail.snc.sarl` (region `ap-northeast-1`). DNS lives in the
+  Cloudflare zone `snc.sarl`; records are managed outside this repo.
+- Prod env: `SNC_SMTP_URL=smtps://resend:<key>@smtp.resend.com:465` (implicit TLS) and
+  `SNC_MAIL_FROM="SNC <no-reply@mail.snc.sarl>"`. The key (`snc-backend-smtp`) is
+  sending-only and scoped to `mail.snc.sarl`.
+- The From address MUST be `@mail.snc.sarl`. The apex `snc.sarl` is locked down
+  (SPF `-all`, DMARC `p=reject; sp=reject`), so mail from the apex is rejected. The subdomain
+  has its own DMARC (`p=none`, relaxed); tightening it is a DNS change, not a code change.
+- Free tier: 100 emails/day, 3,000/month. The SPEC §4 OTP rate limits must keep real traffic
+  far below that; don't add other outgoing mail without revisiting this.
+- A developer's local `.env` may point at Resend (real mail, uses quota) or Mailpit (the
+  commented line). Tests never use either: SMTP tests use the in-process server in
+  `tests/mail/smtp_server.py`, endpoint tests `MemoryEmailSender`. Never add a test that
+  reaches a real relay.
+
+**Still to do on the backend side.**
+- Google OIDC: no OAuth client exists yet; `googleStart` / `googleCallback` are stubs. Redirect
+  URI will be `${SNC_PUBLIC_BASE_URL}/api/auth/google/callback`, scopes `openid email profile`.
+  The behaviour when `SNC_GOOGLE_CLIENT_ID` is empty (OTP-only deployment) must not be a 500;
+  if the SPEC doesn't define it, propose a spec change on `main`.
+- Bank list (SPEC §4 VietQR): the static NAPAS BIN snapshot is not in the repo yet. Add it as
+  package data under `src/snc/data/` with provenance in `data/README.md` (same pattern as the
+  password list); a one-time snapshot of `https://api.vietqr.io/v2/banks` is the expected
+  source. Never fetch it at runtime. VietQR itself needs no external account or API.
+- Public origin: the domain `snc.sarl` is owned, but the app host (apex vs subdomain) is not
+  chosen, so `SNC_PUBLIC_BASE_URL` for prod is TBD. The `__Host-` session cookie requires HTTPS.
+- `deploy/` (SPEC §7: Caddy, Compose, `pg_dump` backups) does not exist yet.

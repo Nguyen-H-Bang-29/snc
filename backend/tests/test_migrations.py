@@ -130,6 +130,33 @@ async def test_pay_qr_is_typed_all_or_none(
             )
 
 
+async def test_at_most_one_live_reset_link_per_user(db: AsyncSession) -> None:
+    await db.execute(
+        text("INSERT INTO users (id, display_name, email, path) VALUES (:r, 'R', 'r@x.co', 'u1')"),
+        {"r": _R},
+    )
+    insert = text(
+        "INSERT INTO password_resets (token_hash, user_id, created_by, expires_at)"
+        " VALUES (:h, :r, :r, now())"
+    )
+    await db.execute(insert, {"h": b"\x01", "r": _R})
+
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await db.execute(insert, {"h": b"\x02", "r": _R})
+
+
+async def test_password_hash_and_set_at_go_together(db: AsyncSession) -> None:
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await db.execute(
+                text(
+                    "INSERT INTO users (display_name, email, path, password_hash)"
+                    " VALUES ('R', 'r@x.co', 'u1', '$argon2id$x')"
+                )
+            )
+
+
 @pytest.fixture
 def scratch_db_url(database_url: str) -> Iterator[str]:
     """An empty database in the session container, for migrations that must start below head."""
@@ -271,5 +298,35 @@ def test_0004_drops_deferred_event_fields_and_round_trips(scratch_db_url: str) -
             ]
             late = conn.execute(text("SELECT late_leave FROM rsvps")).scalar_one()
             assert late is False
+    finally:
+        eng.dispose()
+
+
+def test_0005_marks_existing_emails_verified(scratch_db_url: str) -> None:
+    """Pre-v0.9 accounts could only sign in via OTP or Google, so their email is verified."""
+    cfg = alembic_config(scratch_db_url)
+    command.upgrade(cfg, "0004")
+    eng = create_engine(scratch_db_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, display_name, email, path, created_at)"
+                    " VALUES (:r, 'R', 'r@x.co', 'u1', '2026-01-02T03:04:05Z')"
+                ),
+                {"r": _R},
+            )
+
+        command.upgrade(cfg, "0005")
+        with eng.connect() as conn:
+            verified = conn.execute(
+                text("SELECT email_verified_at = created_at FROM users WHERE id = :r"), {"r": _R}
+            )
+            assert verified.scalar_one() is True
+
+        command.downgrade(cfg, "0004")
+        with eng.connect() as conn:
+            gone = conn.execute(text("SELECT to_regclass('password_resets')")).scalar_one()
+            assert gone is None
     finally:
         eng.dispose()
