@@ -49,6 +49,9 @@ Rules
     immutable, so no cache-busting.
   - "Has a QR" becomes `pay_qr_url !== null`.
   - If a CSP is added, allow the media origin in `img-src`.
+  - Dev: the backend's local store makes `pay_qr_url` = `SNC_PUBLIC_BASE_URL` + `/media/...`
+    (e.g. `http://localhost:5173/media/pay-qr/<key>.png`), so the Vite dev server must proxy `/media`
+    to the backend like `/api`.
 - **Meanwhile** Until the backend PR lands, the old fields keep working.
 
 ### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
