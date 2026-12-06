@@ -77,7 +77,7 @@ details, sign-out) live in **Me**.
   default "Cầu lông") and notes, and "repeat weekly" for 4 / 8 / 12 weeks, which creates that many
   copies, each +7 days, linked as one **series** (§4 Series). *1 form, fits one
   phone screen.*
-- **B2** "Repeat" asks how many weeks (chips 1 / 4 / 8 / 12, default 1) and appends that many weekly copies to the
+- **B2** "Repeat" asks how many weeks (chips 1 / 4 / 8 / 12, default 4) and appends that many weekly copies to the
   event's series, RSVPs empty (§4 Series). *2 taps for any count.*
 - **B3** Member taps **Join** / **Leave**. *1 tap.* Join is the only RSVP action: no maybe/decline, no confirm dialog.
 - **B4** If your units (1 + guests) don't fit the remaining capacity, Join puts you on the waitlist.
