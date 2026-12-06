@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from snc import isolation
 from snc.errors import ApiError
 from snc.models import Event, Rsvp, User
 from snc.tree import Caller, active_clause
@@ -149,16 +150,6 @@ async def view(db: AsyncSession, event: Event, caller: Caller) -> EventView:
 
 
 # ---------------------------------------------------------------- loading and guards
-async def get(db: AsyncSession, event_id: UUID, *, lock: bool = False) -> Event:
-    stmt = select(Event).where(Event.id == event_id)
-    if lock:
-        stmt = stmt.with_for_update()
-    event = (await db.execute(stmt)).scalar_one_or_none()
-    if event is None:
-        raise ApiError(404, "not_found")
-    return event
-
-
 def _require_host(event: Event, caller: Caller) -> None:
     if event.host_id != caller.user_id:
         raise ApiError(403, "forbidden")
@@ -283,7 +274,7 @@ async def update(
 ) -> Event:
     """B9 edit. Raising or clearing capacity promotes; lowering it never demotes anyone.
     ``following`` applies ``starts_at`` to later events as the shift from this event's old start."""
-    event = await get(db, event_id, lock=True)
+    event = await isolation.event(db, caller, event_id, lock=True)
     _require_host(event, caller)
     _require_open(event)
     later = await _following(db, caller, event) if scope == "following" else []
@@ -311,7 +302,7 @@ async def cancel(
     db: AsyncSession, caller: Caller, event_id: UUID, *, scope: EditScope = "this"
 ) -> Event:
     """B9 cancel: host only, idempotent; the events stay listed, marked."""
-    event = await get(db, event_id, lock=True)
+    event = await isolation.event(db, caller, event_id, lock=True)
     _require_host(event, caller)
     later = await _following(db, caller, event) if scope == "following" else []
     now = datetime.now(UTC)
@@ -331,7 +322,7 @@ async def repeat(db: AsyncSession, caller: Caller, event_id: UUID, *, weeks: int
     transaction-scoped advisory lock per series serialises repeats, so two concurrent ones never
     read the same anchor and stack copies on one date.
     """
-    src = await get(db, event_id, lock=True)
+    src = await isolation.event(db, caller, event_id, lock=True)
     if src.series_id is None:
         src.series_id = uuid4()
         await db.flush()
@@ -372,7 +363,7 @@ async def join(db: AsyncSession, caller: Caller, event_id: UUID, guests: int) ->
     Waitlist: guests change in place, queue position kept. Then the queue is re-run, since
     fewer guests can free room or make this entry fit.
     """
-    event = await get(db, event_id, lock=True)
+    event = await isolation.event(db, caller, event_id, lock=True)
     _require_open(event)
     now = datetime.now(UTC)
     units = 1 + guests
@@ -398,7 +389,7 @@ async def join(db: AsyncSession, caller: Caller, event_id: UUID, guests: int) ->
 
 async def leave(db: AsyncSession, caller: Caller, event_id: UUID) -> Event:
     """leaveEvent: idempotent; frees room, so the queue is re-run (B4)."""
-    event = await get(db, event_id, lock=True)
+    event = await isolation.event(db, caller, event_id, lock=True)
     _require_open(event)
     rsvp = await db.get(Rsvp, (event.id, caller.user_id))
     if rsvp is not None and rsvp.status != "left":
@@ -465,6 +456,7 @@ async def list_page(
         )
         .join(User, User.id == Event.host_id)
         .outerjoin(counts, counts.c.event_id == Event.id)
+        .where(isolation.events_in(caller))
     )
     if scope == "upcoming":
         stmt = stmt.where(Event.starts_at >= boundary).order_by(Event.starts_at, Event.id)

@@ -18,7 +18,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from snc import banks, bill_views, pay_methods, split, vietqr
+from snc import banks, bill_views, isolation, pay_methods, split, vietqr
 from snc.errors import ApiError
 from snc.models import Bill, BillLog, BillShare, Event, User
 from snc.schemas.bills import BillDraft, BillVoid, ShareStatus
@@ -65,20 +65,22 @@ def compute(draft: BillDraft, creditor_id: UUID) -> Plan:
     )
 
 
-async def _check_refs(db: AsyncSession, draft: BillDraft, creditor_id: UUID) -> None:
+async def _check_refs(db: AsyncSession, caller: isolation.Caller, draft: BillDraft) -> None:
+    """Body ids: participants active and, like the event, in the caller's group (another group's
+    ids fail exactly like unknown ones)."""
     ids = {p.user_id for p in draft.participants}
-    active = set(
-        (await db.execute(select(User.id).where(User.id.in_(ids), active_clause(User)))).scalars()
-    )
-    if ids - active:
+    known = select(User.id).where(User.id.in_(ids), active_clause(User), isolation.users_in(caller))
+    if ids - set((await db.execute(known)).scalars()):
         raise _invalid("every participant must be an active member")
-    if draft.event_id is not None and await db.get(Event, draft.event_id) is None:
-        raise _invalid("event_id does not exist")
+    if draft.event_id is not None:
+        event = select(Event.id).where(Event.id == draft.event_id, isolation.events_in(caller))
+        if (await db.execute(event)).first() is None:
+            raise _invalid("event_id does not exist")
 
 
-async def preview(db: AsyncSession, creditor_id: UUID, draft: BillDraft) -> Plan:
-    await _check_refs(db, draft, creditor_id)
-    return compute(draft, creditor_id)
+async def preview(db: AsyncSession, caller: isolation.Caller, draft: BillDraft) -> Plan:
+    await _check_refs(db, caller, draft)
+    return compute(draft, caller.user_id)
 
 
 def _snapshot(draft: BillDraft) -> dict[str, Any]:  # Any: JSON document for bill_log.payload
@@ -100,11 +102,12 @@ def _write_shares(bill: Bill, plan: Plan, now: datetime) -> list[BillShare]:
     ]
 
 
-async def create(db: AsyncSession, creditor_id: UUID, draft: BillDraft) -> Bill:
+async def create(db: AsyncSession, caller: isolation.Caller, draft: BillDraft) -> Bill:
+    creditor_id = caller.user_id
     creditor = await pay_methods.lock_user(db, creditor_id)
     if not pay_methods.has_method(creditor):
         raise ApiError(409, "creditor_no_payment", "Add a bank account or a QR image first.")
-    plan = await preview(db, creditor_id, draft)
+    plan = await preview(db, caller, draft)
     bill = Bill(
         title=draft.title,
         event_id=draft.event_id,
@@ -122,9 +125,9 @@ async def create(db: AsyncSession, creditor_id: UUID, draft: BillDraft) -> Bill:
     return bill
 
 
-async def _own_open(db: AsyncSession, caller_id: UUID, bill_id: UUID) -> Bill:
-    bill = await bill_views.load(db, bill_id, lock=True)
-    if bill.creditor_id != caller_id:
+async def _own_open(db: AsyncSession, caller: isolation.Caller, bill_id: UUID) -> Bill:
+    bill = await isolation.bill(db, caller, bill_id, lock=True)
+    if bill.creditor_id != caller.user_id:
         raise ApiError(403, "forbidden", "Only the creditor can change this bill.")
     if bill.voided_at is not None:
         raise ApiError(409, "bill_voided")
@@ -146,14 +149,17 @@ async def _last_draft(db: AsyncSession, bill_id: UUID) -> dict[str, Any]:  # Any
     return doc
 
 
-async def replace(db: AsyncSession, caller_id: UUID, bill_id: UUID, draft: BillDraft) -> Bill:
-    bill = await _own_open(db, caller_id, bill_id)
+async def replace(
+    db: AsyncSession, caller: isolation.Caller, bill_id: UUID, draft: BillDraft
+) -> Bill:
+    caller_id = caller.user_id
+    bill = await _own_open(db, caller, bill_id)
     if draft.event_id != bill.event_id:
         raise _invalid("event_id cannot change")
     shares = await bill_views.shares_of(db, [bill.id])
     if any(s.status == "paid" and s.debtor_id != bill.creditor_id for s in shares):
         raise ApiError(409, "bill_locked", "A share is already paid; void and recreate instead.")
-    plan = await preview(db, caller_id, draft)
+    plan = await preview(db, caller, draft)
     before = await _last_draft(db, bill.id)
     for s in shares:
         await db.delete(s)
@@ -169,8 +175,9 @@ async def replace(db: AsyncSession, caller_id: UUID, bill_id: UUID, draft: BillD
     return bill
 
 
-async def void(db: AsyncSession, caller_id: UUID, bill_id: UUID, body: BillVoid) -> Bill:
-    bill = await _own_open(db, caller_id, bill_id)
+async def void(db: AsyncSession, caller: isolation.Caller, bill_id: UUID, body: BillVoid) -> Bill:
+    caller_id = caller.user_id
+    bill = await _own_open(db, caller, bill_id)
     bill.voided_at = datetime.now(UTC)
     db.add(BillLog(bill_id=bill.id, actor_id=caller_id, kind="voided",
                    payload={"reason": body.reason}))  # fmt: skip
@@ -192,9 +199,10 @@ async def _party_share(db: AsyncSession, caller_id: UUID, bill: Bill, debtor_id:
 
 
 async def set_status(
-    db: AsyncSession, caller_id: UUID, bill_id: UUID, debtor_id: UUID, status: ShareStatus
+    db: AsyncSession, caller: isolation.Caller, bill_id: UUID, debtor_id: UUID, status: ShareStatus
 ) -> Bill:
-    bill = await bill_views.load(db, bill_id, lock=True)
+    caller_id = caller.user_id
+    bill = await isolation.bill(db, caller, bill_id, lock=True)
     share = await _party_share(db, caller_id, bill, debtor_id)
     if share.status == status:
         return bill  # no-op, not logged
@@ -225,9 +233,11 @@ class Payment:
     payload: str | None
 
 
-async def payment(db: AsyncSession, caller_id: UUID, bill_id: UUID, debtor_id: UUID) -> Payment:
-    bill = await bill_views.load(db, bill_id)
-    share = await _party_share(db, caller_id, bill, debtor_id)
+async def payment(
+    db: AsyncSession, caller: isolation.Caller, bill_id: UUID, debtor_id: UUID
+) -> Payment:
+    bill = await isolation.bill(db, caller, bill_id)
+    share = await _party_share(db, caller.user_id, bill, debtor_id)
     creditor = await db.get(User, bill.creditor_id)
     debtor = await db.get(User, debtor_id)
     if creditor is None or debtor is None:

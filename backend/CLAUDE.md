@@ -20,6 +20,10 @@ uv run alembic check                  # models ↔ migrations drift
 - `src/snc/main.py` app factory · `settings.py` env (`SNC_*`) · `db.py` engine + per-request txn
 - `errors.py` RFC 9457 problems; raise `ApiError(status, code)` with a `ProblemCode`
 - `middleware.py` 415 guard (CSRF, SPEC §6); only `PUT /me/pay-qr` takes image/png|jpeg (`_EXCEPTIONS`) · `auth.py` session cookie → `Principal`
+- `isolation.py` SPEC v0.18 §4 Groups, the **only** place that knows about groups (a group = one
+  root's tree, first ltree label). Load by id only via `isolation.user/event/bill` (foreign id = the
+  404 of an unknown id); listings add `users_in/events_in/bills_in`. `tests/test_isolation.py`
+  derives its matrix from openapi; `tests/test_admin.py` fails on a by-id load of Event/Bill elsewhere.
 - `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut
 - `invites.py` create/lookup/list/revoke and `join` (the only place a user is created from an
   invite; OTP and password signup share it) · `lock_email` advisory lock per address
@@ -44,7 +48,8 @@ uv run alembic check                  # models ↔ migrations drift
   `MemoryStore` per test (`conftest._fresh_limits`) and a SeaweedFS container for real S3.
 - `admin.py sweep-media [--dry-run]` deletes unreferenced objects older than 1 h
 - `spa.py` serves the SPA build when `SNC_SPA_DIR` is set (200.html fallback, immutable `_app/immutable`)
-- `admin.py` operator CLI: `uv run python -m snc.admin create-root EMAIL NAME` (fresh DB only)
+- `admin.py` operator CLI: `uv run python -m snc.admin create-root EMAIL NAME` (each call starts a
+  group), `list-groups`
 - `data/` package data (common-password list; provenance in `data/README.md`)
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)
 - `models.py` ORM (SPEC §5) · `schemas/` wire models (mirror `components.schemas`)

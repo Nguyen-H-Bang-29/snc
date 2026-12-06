@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
-from snc import balances, banks, bill_views, bills
+from snc import balances, banks, bill_views, bills, isolation
 from snc.auth import CurrentUser
 from snc.db import DbSession
 from snc.media import Media
@@ -39,14 +39,14 @@ async def list_bills(
     limit: Limit = 20,
 ) -> Page[BillSummary]:
     items, next_cursor = await bill_views.list_page(
-        db, me.user_id, include_settled=include_settled, cursor=cursor, limit=limit
+        db, me, include_settled=include_settled, cursor=cursor, limit=limit
     )
     return Page[BillSummary](items=items, next_cursor=next_cursor)
 
 
 @router.post("/bills", tags=["bills"], operation_id="createBill", status_code=201)
 async def create_bill(body: BillDraft, me: CurrentUser, db: DbSession, response: Response) -> Bill:
-    bill = await bills.create(db, me.user_id, body)
+    bill = await bills.create(db, me, body)
     response.headers["Location"] = f"/api/bills/{bill.id}"
     return await bill_views.view(db, bill, me.user_id)
 
@@ -54,7 +54,7 @@ async def create_bill(body: BillDraft, me: CurrentUser, db: DbSession, response:
 # Declared before /bills/{id} so "preview" is never parsed as an id (it would 422 anyway).
 @router.post("/bills/preview", tags=["bills"], operation_id="previewBill")
 async def preview_bill(body: BillDraft, me: CurrentUser, db: DbSession) -> SplitPreview:
-    plan = await bills.preview(db, me.user_id, body)
+    plan = await bills.preview(db, me, body)
     return SplitPreview(
         shares=[
             PreviewShare(
@@ -68,7 +68,7 @@ async def preview_bill(body: BillDraft, me: CurrentUser, db: DbSession) -> Split
 
 @router.get("/bills/{id}", tags=["bills"], operation_id="getBill")
 async def get_bill(id: UUID, me: CurrentUser, db: DbSession) -> Bill:
-    return await bill_views.view(db, await bill_views.load(db, id), me.user_id)
+    return await bill_views.view(db, await isolation.bill(db, me, id), me.user_id)
 
 
 @router.put("/bills/{id}", tags=["bills"], operation_id="replaceBill")
@@ -78,7 +78,7 @@ async def replace_bill(
     me: CurrentUser,
     db: DbSession,
 ) -> Bill:
-    return await bill_views.view(db, await bills.replace(db, me.user_id, id, body), me.user_id)
+    return await bill_views.view(db, await bills.replace(db, me, id, body), me.user_id)
 
 
 @router.post("/bills/{id}/void", tags=["bills"], operation_id="voidBill")
@@ -88,7 +88,7 @@ async def void_bill(
     me: CurrentUser,
     db: DbSession,
 ) -> Bill:
-    return await bill_views.view(db, await bills.void(db, me.user_id, id, body), me.user_id)
+    return await bill_views.view(db, await bills.void(db, me, id, body), me.user_id)
 
 
 @router.put("/bills/{id}/shares/{debtor_id}/status", tags=["bills"], operation_id="setShareStatus")
@@ -99,7 +99,7 @@ async def set_share_status(
     me: CurrentUser,
     db: DbSession,
 ) -> Bill:
-    bill = await bills.set_status(db, me.user_id, id, debtor_id, body.status)
+    bill = await bills.set_status(db, me, id, debtor_id, body.status)
     return await bill_views.view(db, bill, me.user_id)
 
 
@@ -113,7 +113,7 @@ async def get_share_payment(
     db: DbSession,
     media: Media,
 ) -> SharePayment:
-    p = await bills.payment(db, me.user_id, id, debtor_id)
+    p = await bills.payment(db, me, id, debtor_id)
     qr = None
     if p.bank is not None and p.payload is not None:
         qr = VietQr(

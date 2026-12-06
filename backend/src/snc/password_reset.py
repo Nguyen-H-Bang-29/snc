@@ -18,7 +18,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from snc import passwords
+from snc import isolation, passwords
 from snc.errors import ApiError
 from snc.models import PasswordReset, User
 from snc.tokens import hash_token, new_token
@@ -38,11 +38,7 @@ async def create(db: AsyncSession, caller: Caller, target_id: UUID) -> tuple[Pas
     """404 for an unknown user, 403 unless the caller manages the target (never self or root)."""
     # Lock the target so two managers creating links at once serialise instead of colliding on
     # the one-live-link index (the loser would otherwise get a 500).
-    target = (
-        await db.execute(select(User).where(User.id == target_id).with_for_update())
-    ).scalar_one_or_none()
-    if target is None:
-        raise ApiError(404, "not_found")
+    target = await isolation.user(db, caller, target_id, lock=True)
     if not manages(caller, target.path):
         raise ApiError(403, "forbidden")
     await db.execute(

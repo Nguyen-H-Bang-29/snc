@@ -1,7 +1,9 @@
 """Operator commands.
 
-- ``create-root EMAIL "Display name"``: the API has no way to create the root (every other user
-  joins by invite), so a fresh database needs this once before anyone can sign in.
+- ``create-root EMAIL "Display name"``: the API has no way to create a root (every other user
+  joins by invite). The first one starts the deployment; each further one starts another, fully
+  separate group (SPEC v0.18 §4 Groups, see ``snc.isolation``).
+- ``list-groups``: each root with its member count (cut members included).
 - ``sweep-media [--dry-run]``: delete media objects no user references, older than 1 h
   (SPEC §4 Media storage); catches failed after-commit deletes and uploads whose transaction failed.
 """
@@ -15,7 +17,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from snc.db import make_engine, make_sessionmaker
 from snc.media import MediaStore, build_media
@@ -25,16 +29,50 @@ from snc.settings import get_settings
 SWEEP_GRACE: Final = timedelta(hours=1)  # an upload is written before its row commits
 
 
-async def create_root(email: str, display_name: str) -> int:
+async def add_root(db: AsyncSession, email: str, display_name: str) -> uuid.UUID | None:
+    """A new root, i.e. a new group; None if the email already has an account (one group per
+    person, SPEC v0.18 §4 Groups)."""
+    if (await db.execute(select(User.id).where(User.email == email))).first():
+        return None
+    user_id = uuid.uuid4()
+    db.add(User(id=user_id, display_name=display_name, email=email, path=f"u{user_id.hex}"))
+    await db.flush()
+    return user_id
+
+
+async def groups(db: AsyncSession) -> list[tuple[uuid.UUID, str, str, int]]:
+    """(root id, email, display name, members incl. root and cut ones), oldest group first."""
+    member = aliased(User)
+    rows = await db.execute(
+        select(User.id, User.email, User.display_name, func.count(member.id))
+        .join(member, member.path.op("<@")(User.path))
+        .where(User.parent_id.is_(None))
+        .group_by(User.id)
+        .order_by(User.created_at, User.id)
+    )
+    return [(i, e, n, c) for i, e, n, c in rows]
+
+
+async def _create_root(email: str, display_name: str) -> int:
     engine = make_engine(str(get_settings().database_url))
     try:
         async with make_sessionmaker(engine)() as db, db.begin():
-            if (await db.execute(select(User.id).where(User.parent_id.is_(None)))).first():
-                print("a root user already exists; nothing to do", file=sys.stderr)
-                return 1
-            user_id = uuid.uuid4()
-            db.add(User(id=user_id, display_name=display_name, email=email, path=f"u{user_id.hex}"))
+            user_id = await add_root(db, email, display_name)
+        if user_id is None:
+            print("that email already has an account; nothing to do", file=sys.stderr)
+            return 1
         print(f"root created: {user_id}")
+        return 0
+    finally:
+        await engine.dispose()
+
+
+async def _list_groups() -> int:
+    engine = make_engine(str(get_settings().database_url))
+    try:
+        async with make_sessionmaker(engine)() as db:
+            for root_id, email, name, members in await groups(db):
+                print(f"{root_id}  {members:4d}  {name} <{email}>")
         return 0
     finally:
         await engine.dispose()
@@ -76,12 +114,15 @@ async def sweep_media(*, dry_run: bool) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m snc.admin")
     sub = parser.add_subparsers(dest="command", required=True)
-    root = sub.add_parser("create-root", help="insert the root user (fresh database only)")
+    root = sub.add_parser("create-root", help="insert a root user, i.e. start a group")
     root.add_argument("email")
     root.add_argument("display_name")
+    sub.add_parser("list-groups", help="each root with its member count")
     sweep_p = sub.add_parser("sweep-media", help="delete unreferenced media objects (> 1 h old)")
     sweep_p.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "list-groups":
+        return asyncio.run(_list_groups())
     if args.command == "sweep-media":
         dry: bool = args.dry_run
         return asyncio.run(sweep_media(dry_run=dry))
@@ -89,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     display_name: str = args.display_name
     if not 1 <= len(display_name) <= 40 or "@" not in email:
         parser.error("need an email and a 1-40 character display name")
-    return asyncio.run(create_root(email, display_name))
+    return asyncio.run(_create_root(email, display_name))
 
 
 if __name__ == "__main__":
