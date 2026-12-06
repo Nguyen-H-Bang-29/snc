@@ -1371,7 +1371,7 @@ components:
         started_at: { $ref: '#/components/schemas/Timestamp' }
         expires_at: { $ref: '#/components/schemas/Timestamp' }
         ended_at:
-          description: null if it was never ended explicitly (it then lapsed at expires_at).
+          description: 'Set by endImpersonation. null: not ended that way (it lapsed at expires_at, or a cut or password change ended it early).'
           oneOf:
             - $ref: '#/components/schemas/Timestamp'
             - type: 'null'
