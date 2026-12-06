@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.14** (2026-12-06: weekly copies form a series; edit/cancel "this" or "this and following";
+Status: **draft v0.15** (2026-12-06: "Repeat" adds n weeks (1-12) after the series' last open occurrence;
+v0.14: weekly copies form a series; edit/cancel "this" or "this and following";
 v0.13: bills groundwork: VietQR memo rule, image decode limits, bank snapshot source,
 bill numbering;
 v0.12: managers can impersonate members they manage (A10), with banner, audit and a 1 h cap;
@@ -76,7 +77,8 @@ details, sign-out) live in **Me**.
   default "Cầu lông") and notes, and "repeat weekly" for 4 / 8 / 12 weeks, which creates that many
   copies, each +7 days, linked as one **series** (§4 Series). *1 form, fits one
   phone screen.*
-- **B2** "Repeat" duplicates an event shifted +7 days, RSVPs empty; the copy joins the source's series. *1 tap.*
+- **B2** "Repeat" asks how many weeks (chips 1 / 4 / 8 / 12, default 1) and appends that many weekly copies to the
+  event's series, RSVPs empty (§4 Series). *2 taps for any count.*
 - **B3** Member taps **Join** / **Leave**. *1 tap.* Join is the only RSVP action: no maybe/decline, no confirm dialog.
 - **B4** If your units (1 + guests) don't fit the remaining capacity, Join puts you on the waitlist.
   Any leave (or capacity increase) promotes waitlisted entries in join order, **skipping entries that
@@ -184,8 +186,11 @@ went). If selected, their units count in the split and their share is recorded `
 if not, the total is split among the other participants only.
 
 **Series.** `events.series_id` (uuid, null for one-off events) links weekly copies. `createEvent` with
-`repeat_weeks` gives all copies one new series id; `repeatEvent` puts the copy in the source's series, giving
-the source a new one first if it has none. Events created before v0.14 stay unlinked. `updateEvent` and
+`repeat_weeks` gives all copies one new series id; `repeatEvent` (`weeks` 1-12, default 1) appends
+`weeks` copies, one per week, after the **anchor**: the series' latest non-cancelled occurrence (the tapped event
+itself if it has no series, or if every occurrence is cancelled). Copies take the tapped event's fields, the
+anchor's start + k·7 days, and the caller as host; a tapped event without a series gets one first. All or nothing;
+concurrent repeats of one series are serialised, so they never pick the same anchor. Events created before v0.14 stay unlinked. `updateEvent` and
 `cancelEvent` take `scope = this | following` (default `this`). `following` = this event plus every event of
 the same series with a later `starts_at` that is **hosted by the caller** and not cancelled (a repeat made by
 someone else is theirs). The patch applies to each, except `starts_at`, which applies as the **shift** from this

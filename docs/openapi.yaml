@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.14.0
+  version: 0.15.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -769,13 +769,21 @@ paths:
     post:
       tags: [events]
       operationId: repeatEvent
-      summary: Duplicate shifted by +7 days with an empty roster; the caller becomes host; joins the source's series.
-      description: All timestamps shift by 7 days, keeping local wall-clock time (Asia/Ho_Chi_Minh has no DST).
+      summary: Append weekly copies to the event's series; the caller hosts them.
+      description: |
+        SPEC §4 Series. Copies go after the anchor (the series' latest non-cancelled occurrence, or this
+        event), one per week at the anchor's local wall-clock time (Asia/Ho_Chi_Minh has no DST), with
+        this event's fields and empty rosters. All or nothing. The response and Location are the first copy.
       parameters:
         - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepeatRequest' }
       responses:
         '201':
-          description: New event.
+          description: First new copy.
           headers:
             Location: { $ref: '#/components/headers/Location' }
           content:
@@ -783,6 +791,8 @@ paths:
               schema: { $ref: '#/components/schemas/Event' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /events/{id}/ics:
@@ -1510,8 +1520,13 @@ components:
               default: 0
               description: |
                 Also create this many weekly copies (+7 days each, same local wall-clock time, empty
-                rosters), atomically. Copies are independent events; there is no series. The response
-                and Location are the first event.
+                rosters), atomically, all in one new series (SPEC §4 Series). The response and Location
+                are the first event.
+    RepeatRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        weeks: { type: integer, minimum: 1, maximum: 12, default: 1, description: 'Weekly copies to append (UI chips 1 / 4 / 8 / 12).' }
     EventPatch:
       allOf:
         - $ref: '#/components/schemas/EventFields'

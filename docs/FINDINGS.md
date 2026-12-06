@@ -14,31 +14,6 @@ Rules
 
 ## Open
 
-### F6 · main/contract · repeating takes one tap per week, and duplicates inside a series (2026-12-06)
-- **From** frontend (raised by the user: "one click per repeat is onerous") · **Owner** main, then backend + frontend
-- **Problem**
-  - B2 `repeatEvent` makes exactly one copy at +7 days. Extending a weekly game by a month is four taps and
-    four page loads, and the frontend can't batch it: looping the call isn't atomic, and the contract defines
-    one copy.
-  - From any session but the last of a series, +7 days lands on a date the series already has. The result is
-    a duplicate session, not an extension (backend `events.repeat` copies from the tapped event).
-- **Proposal** (needs SPEC/openapi on `main`):
-  - `POST /events/{id}/repeat` takes an optional body `{weeks: 1 | 4 | 8 | 12}`, default 1. Existing
-    bodiless calls are unchanged. The options are the same as B1 `repeat_weeks`.
-  - Anchor: in a series, copies go after the series' **latest non-cancelled** occurrence, one per week. Fields
-    come from the tapped event, and the caller is host. Outside a series, copies go after the tapped event,
-    which then gets a series id, as today.
-  - All or nothing in one transaction. Responds 201 with the first new copy (`Location` too).
-  - B2 copy: "Repeat" asks how many weeks (1 / 4 / 8 / 12). That is *2 taps* for any count, instead of 1 tap
-    per week.
-- **For frontend** "Lặp lại" opens the same bottom sheet pattern as the edit scope, with the four chips; after
-  success it goes to the first new copy. Nothing to build until the contract lands.
-- **Open questions for the user**
-  - Is 2 taps for a single week acceptable? The alternative is a 1-tap "Lặp lại tuần sau" plus a separate
-    "Lặp lại nhiều tuần".
-  - Should cancelled tail occurrences be skipped as the anchor (proposed), or should repeating continue after
-    them?
-
 ### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
 - **From** backend · **Owner** frontend
 - **Evidence** `src/routes/+page.svelte:39-40` use `＋` (U+FF0B FULLWIDTH PLUS SIGN). The system stack
@@ -63,6 +38,34 @@ Rules
 
 
 ## Resolved
+
+### F6 · main/contract · repeating takes one tap per week, and duplicates inside a series (2026-12-06)
+- **Resolved** SPEC v0.15 §4 *Series* / B2 (contract); backend implementation follows. Decisions: `weeks` is any
+  1-12 (the user asked for "n weeks"; the UI keeps chips 1 / 4 / 8 / 12, so 2 taps for one week); the anchor
+  skips a cancelled tail, as proposed.
+- **From** frontend (raised by the user: "one click per repeat is onerous") · **Owner** main, then backend + frontend
+- **Problem**
+  - B2 `repeatEvent` makes exactly one copy at +7 days. Extending a weekly game by a month is four taps and
+    four page loads, and the frontend can't batch it: looping the call isn't atomic, and the contract defines
+    one copy.
+  - From any session but the last of a series, +7 days lands on a date the series already has. The result is
+    a duplicate session, not an extension (backend `events.repeat` copies from the tapped event).
+- **Proposal** (needs SPEC/openapi on `main`):
+  - `POST /events/{id}/repeat` takes an optional body `{weeks: 1 | 4 | 8 | 12}`, default 1. Existing
+    bodiless calls are unchanged. The options are the same as B1 `repeat_weeks`.
+  - Anchor: in a series, copies go after the series' **latest non-cancelled** occurrence, one per week. Fields
+    come from the tapped event, and the caller is host. Outside a series, copies go after the tapped event,
+    which then gets a series id, as today.
+  - All or nothing in one transaction. Responds 201 with the first new copy (`Location` too).
+  - B2 copy: "Repeat" asks how many weeks (1 / 4 / 8 / 12). That is *2 taps* for any count, instead of 1 tap
+    per week.
+- **For frontend** "Lặp lại" opens the same bottom sheet pattern as the edit scope, with the four chips; after
+  success it goes to the first new copy. Nothing to build until the contract lands.
+- **Open questions for the user**
+  - Is 2 taps for a single week acceptable? The alternative is a 1-tap "Lặp lại tuần sau" plus a separate
+    "Lặp lại nhiều tuần".
+  - Should cancelled tail occurrences be skipped as the anchor (proposed), or should repeating continue after
+    them?
 
 ### F5 · main/contract · weekly copies need a series reference for batch edit (2026-12-06)
 - **Resolved** SPEC v0.14 §4 *Series* (contract); backend implementation follows. **Frontend**: Edit/Cancel scope sheet (B9).
