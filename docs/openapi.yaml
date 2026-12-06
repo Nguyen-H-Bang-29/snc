@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.11.0
+  version: 0.12.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -139,11 +139,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound', description: Google sign-in is not configured (SPEC §4). }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/impersonation/end:
+    post:
+      tags: [auth]
+      operationId: endImpersonation
+      summary: Stop impersonating and return to the actor's own session
+      description: |
+        Uses only the __Host-snc_impersonator cookie, so it also works after the impersonation
+        session expired. Deletes the impersonation session, records ended_at, restores the actor's
+        session cookie and clears the impersonator cookie.
+      security: []
+      responses:
+        '200':
+          description: Back as the actor.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401':
+          description: 'The actor''s own session is gone (code: unauthenticated); both cookies are cleared.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/logout:
     post:
       tags: [auth]
       operationId: logout
       summary: End the current session
+      description: 403 impersonation_forbidden while impersonating (use endImpersonation).
       responses:
         '204': { description: Session deleted; cookie cleared. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -298,12 +326,28 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /me/impersonations:
+    get:
+      tags: [me]
+      operationId: listMyImpersonations
+      summary: Who acted as me in the last 30 days, newest first (SPEC §4 Impersonation)
+      responses:
+        '200':
+          description: Impersonations of the current user.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Impersonation' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /me/password:
     put:
       tags: [me]
       operationId: setPassword
       summary: Set or change own password
-      description: current_password is required when a password is already set. Deletes all other sessions.
+      description: current_password is required when a password is already set. Deletes all other sessions. 403 impersonation_forbidden while impersonating.
       requestBody:
         required: true
         content:
@@ -313,6 +357,7 @@ paths:
         '204': { description: Password set. }
         '400': { $ref: '#/components/responses/CredentialsInvalid' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -524,6 +569,32 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /users/{id}/impersonate:
+    post:
+      tags: [tree]
+      operationId: impersonateUser
+      summary: Act as a member the caller manages (SPEC §4 Impersonation, A10)
+      description: |
+        Sets __Host-snc_session to a new 1 h, non-sliding session for the target and moves the caller's
+        own session token into __Host-snc_impersonator. Returns the target's Me with impersonated_by set.
+        403 forbidden unless the caller manages the target; 403 impersonation_forbidden when the caller
+        is already impersonating.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Now acting as the target.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /users/{id}/pay-qr:
@@ -1027,7 +1098,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Forbidden:
-      description: 'Authenticated but not allowed (code: forbidden | cannot_invite | not_share_party).'
+      description: 'Authenticated but not allowed (code: forbidden | cannot_invite | not_share_party | impersonation_forbidden).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1050,7 +1121,7 @@ components:
       description: |
         State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
         bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use |
-        email_taken.
+        email_taken | not_impersonating.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1155,6 +1226,8 @@ components:
         - credentials_invalid
         - email_taken
         - reset_invalid
+        - impersonation_forbidden
+        - not_impersonating
     FieldError:
       type: object
       required: [loc, msg]
@@ -1261,7 +1334,8 @@ components:
           description: Server normalises to upper-case ASCII without diacritics, as banks display it.
     Me:
       type: object
-      required: [id, display_name, email, email_verified, has_password, is_root, can_invite, bank, has_pay_qr, created_at]
+      required: [id, display_name, email, email_verified, has_password, is_root, can_invite, bank, has_pay_qr, created_at,
+                 impersonated_by]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         display_name: { type: string }
@@ -1277,6 +1351,23 @@ components:
             - type: 'null'
         has_pay_qr: { type: boolean, description: 'A static QR image is uploaded (GET /users/{id}/pay-qr).' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+        impersonated_by:
+          description: 'Set while a manager is acting as this user (SPEC §4); the UI shows the impersonation banner.'
+          oneOf:
+            - $ref: '#/components/schemas/UserRef'
+            - type: 'null'
+    Impersonation:
+      type: object
+      required: [actor, started_at, expires_at, ended_at]
+      properties:
+        actor: { $ref: '#/components/schemas/UserRef' }
+        started_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        ended_at:
+          description: null if it was never ended explicitly (it then lapsed at expires_at).
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
     MePatch:
       type: object
       additionalProperties: false

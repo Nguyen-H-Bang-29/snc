@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.11** (2026-12-06: hosting on Fly.io at `https://snc.sarl`, self-run Postgres; per-IP limit numbers and
+Status: **draft v0.12** (2026-12-06: managers can impersonate members they manage (A10), with banner, audit and a 1 h cap;
+v0.11: hosting on Fly.io at `https://snc.sarl`, self-run Postgres; per-IP limit numbers and
 client-IP source; Google sign-in optional and off this iteration;
 v0.10: OTP mail sent in the background; 503 only while the relay is known down;
 v0.9: password login + manager-issued reset links, so email is not a single point of failure;
@@ -57,6 +58,10 @@ details, sign-out) live in **Me**.
 - **A8** Member sets or changes a password in Me (current password required once one is set).
 - **A9** Forgot password and no email: anyone who manages the member (§4 manage rule) creates a one-time reset
   link and sends it over Zalo/Messenger; the member opens it, sets a new password and is signed in. *2 taps.*
+- **A10** A manager helps a member hands-on (set up payment details, RSVP for someone without a phone): in **Me**,
+  from the member tree, they pick a node they manage and tap **Xem với tư cách …**, then use the app as that member.
+  Every screen shows a banner "Đang xem với tư cách <tên> · Thoát"; **Thoát** ends it and returns to their own
+  account. The member can see in Me who acted as them and when. *2 taps in, 1 tap out.*
 - **A4** Any member views the tree; cuts/uncuts a node they manage (affects its whole subtree). *2 taps + confirm.*
 - **A5** Member sees whom they invited, including peers placed under their parent.
 - **A6** Member toggles `can_invite` for a node they manage.
@@ -141,6 +146,19 @@ per-account limits above do the real work. Client IP = the `Fly-Client-IP` heade
 recovers via Google/OTP). Token: 32 random bytes, stored as SHA-256, single use, 24 h, and a new one replaces any
 unused one. Redeeming requires the target to be active. The link carries no secret beyond the token, so it is
 as sensitive as a session: the UI says to send it only to that person.
+
+**Impersonation (A10).** `POST /users/{id}/impersonate` requires the manage rule (so nobody impersonates root,
+themselves, an ancestor or a peer). It creates a session for the target linked to an `impersonations` row
+(actor, target, started, expires = +1 h, **not** sliding) and moves the caller's own session token into a second cookie
+`__Host-snc_impersonator` (same attributes, 1 h). Every request on that session re-checks `active(target)` **and**
+`manages(actor, target)`, so cutting the actor or the target ends it at once. While impersonating, `setPassword`,
+`createPasswordReset`, `logout` and a nested `impersonate` return 403 `impersonation_forbidden`; everything else acts
+as the target, and `Me.impersonated_by` names the actor so the UI shows the banner. `POST /auth/impersonation/end`
+needs only the impersonator cookie (so it also works after the 1 h expiry): it deletes the impersonation session,
+stamps `ended_at`, restores the actor's cookie and returns the actor's `Me`; 401 if the actor's own session is gone
+(both cookies cleared), 409 `not_impersonating` without the cookie. Actions taken while impersonating are recorded
+as the target's (e.g. bill log actor); the `impersonations` rows are the audit trail, and
+`GET /me/impersonations` shows a member the last 30 days of impersonations of them.
 Delivery: `otp/request` stores the code, returns 204 and sends the mail in the background, so its response time does
 not depend on whether the email is eligible. A send that still fails transiently after its retries deletes the OTP
 row (the send budget is not consumed); a *permanent* rejection (e.g. 550 unknown mailbox) is logged and the row kept.
@@ -196,7 +214,8 @@ users(id uuid pk, display_name text, email citext unique, google_sub text unique
 password_resets(token_hash bytea pk, user_id fk, created_by fk, expires_at, consumed_at null, created_at)
 invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer default child, expires_at,
         redeemed_by fk null, redeemed_at null, revoked_at null, created_at)
-sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at)
+sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at, impersonation_id fk null)
+impersonations(id bigserial pk, actor_id fk, target_id fk, started_at, expires_at, ended_at null)
 email_otps(id pk, email citext, code_hash bytea, expires_at, attempts int, consumed_at null, created_at)
 events(id uuid pk, host_id fk, title, activity, starts_at, location, capacity int null,
        notes, cancelled_at null, created_at, updated_at)
@@ -218,6 +237,7 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `POST /auth/password/login` · `POST /auth/password/signup` (invite) · `PUT /me/password` | Password (§4) |
 | `POST /users/{id}/password-reset` · `GET /auth/password-reset/{token}` · `POST /auth/password-reset` | Manager-issued reset link |
 | `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
+| `POST /users/{id}/impersonate` · `POST /auth/impersonation/end` · `GET /me/impersonations` | Impersonation (§4, A10) |
 | `PUT /me/pay-qr` (raw image body) · `DELETE /me/pay-qr` · `GET /users/{id}/pay-qr` | Static QR image (§4) |
 | `GET /invites/lookup/{token}` | Public: inviter name, validity |
 | `POST /invites` `{placement}` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
