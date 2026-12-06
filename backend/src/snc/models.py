@@ -102,8 +102,9 @@ class User(Base):
         ),
         # Root is the only node without a parent, and the only one nobody invited.
         CheckConstraint("(parent_id IS NULL) = (invited_by IS NULL)", name="parent_iff_inviter"),
-        CheckConstraint("(pay_qr IS NULL) = (pay_qr_type IS NULL)", name="pay_qr_all_or_none"),
-        CheckConstraint("pay_qr_type IN ('image/png', 'image/jpeg')", name="pay_qr_type_enum"),
+        CheckConstraint(
+            r"pay_qr_key ~ '^pay-qr/[0-9a-f]{32}\.(png|jpg)$'", name="pay_qr_key_format"
+        ),
         CheckConstraint(
             "(password_hash IS NULL) = (password_set_at IS NULL)", name="password_set_together"
         ),
@@ -122,10 +123,8 @@ class User(Base):
     bank_bin: Mapped[str | None] = mapped_column(Text)
     bank_account_no: Mapped[str | None] = mapped_column(Text)
     bank_account_name: Mapped[str | None] = mapped_column(Text)
-    # Static QR fallback (SPEC §4): re-encoded image bytes (≤ 1 MiB) and their media type.
-    # deferred: up to 1 MiB; never load it with the row (tree/directory queries).
-    pay_qr: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
-    pay_qr_type: Mapped[str | None] = mapped_column(Text)
+    # Static QR (SPEC v0.16 §4 Media storage): object key in the media bucket, not the image.
+    pay_qr_key: Mapped[str | None] = mapped_column(Text, unique=True)
     # Argon2id PHC string (SPEC §4 Password); parameters live in the string itself.
     password_hash: Mapped[str | None] = mapped_column(Text)
     password_set_at: Mapped[datetime | None] = _ts_null()

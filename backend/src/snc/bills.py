@@ -242,7 +242,7 @@ async def payment(db: AsyncSession, caller_id: UUID, bill_id: UUID, debtor_id: U
             purpose=memo,
         )
         return Payment(share.amount_vnd, memo, creditor, bank, payload)
-    if creditor.pay_qr_type is None:
+    if creditor.pay_qr_key is None:
         # Settled bill whose creditor removed every method since (§4 covers open bills only).
         raise ApiError(409, "creditor_no_payment", "The creditor has no payment method.")
     return Payment(share.amount_vnd, memo, creditor, None, None)

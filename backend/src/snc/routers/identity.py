@@ -35,6 +35,7 @@ from snc.client_ip import ip_budget
 from snc.db import DbSession
 from snc.errors import ApiError, problem_response
 from snc.mail.deps import BackgroundSessions, Mailer, Relay
+from snc.media import Media, MediaStore
 from snc.models import VI_COLLATION, User
 from snc.ratelimit import SlidingWindow
 from snc.routers._common import AppSettings, not_implemented
@@ -72,12 +73,19 @@ async def _me(db: AsyncSession, me: Principal) -> User:
     return user
 
 
-def _me_view(user: User, me: Principal) -> Me:
+def _me_view(user: User, me: Principal, media: MediaStore) -> Me:
     """``Me`` with the impersonation banner data (SPEC §4 Impersonation)."""
     by = me.impersonator
-    return Me.from_user(
+    return _me_of(
         user,
+        media,
         None if by is None else UserRef(id=by.user_id, display_name=by.display_name, active=True),
+    )
+
+
+def _me_of(user: User, media: MediaStore, impersonated_by: UserRef | None = None) -> Me:
+    return Me.from_user(
+        user, pay_qr_url=media.url(user.pay_qr_key), impersonated_by=impersonated_by
     )
 
 
@@ -132,13 +140,15 @@ async def request_otp(
 @router.post(
     "/auth/otp/verify", tags=["auth"], operation_id="verifyOtp", dependencies=[Depends(ip_budget)]
 )
-async def verify_otp(body: OtpVerify, db: DbSession, response: Response) -> LoginResult:
+async def verify_otp(
+    body: OtpVerify, db: DbSession, response: Response, media: Media
+) -> LoginResult:
     if not await otp.check_code(db, body.email, body.code):
         await db.commit()  # keep the attempt count; the error below would roll it back
         raise ApiError(400, "otp_invalid")
     result = await otp.sign_in_or_join(db, body.email, body.invite_token)
     await issue_session(db, response, result.user.id)
-    return LoginResult(me=Me.from_user(result.user), is_new=result.is_new)
+    return LoginResult(me=_me_of(result.user, media), is_new=result.is_new)
 
 
 @router.get(
@@ -178,11 +188,11 @@ async def google_callback(
     dependencies=[Depends(ip_budget)],
 )
 async def password_login(
-    body: PasswordLogin, db: DbSession, response: Response, request: Request
+    body: PasswordLogin, db: DbSession, response: Response, request: Request, media: Media
 ) -> LoginResult:
     user = await password_auth.login(db, _failures(request), body.email, body.password)
     await issue_session(db, response, user.id)
-    return LoginResult(me=Me.from_user(user), is_new=False)
+    return LoginResult(me=_me_of(user, media), is_new=False)
 
 
 @router.post(
@@ -192,10 +202,12 @@ async def password_login(
     dependencies=[Depends(ip_budget)],
     status_code=201,
 )
-async def password_signup(body: PasswordSignup, db: DbSession, response: Response) -> LoginResult:
+async def password_signup(
+    body: PasswordSignup, db: DbSession, response: Response, media: Media
+) -> LoginResult:
     user = await password_auth.signup(db, body.email, body.password, body.invite_token)
     await issue_session(db, response, user.id)
-    return LoginResult(me=Me.from_user(user), is_new=True)
+    return LoginResult(me=_me_of(user, media), is_new=True)
 
 
 @router.get("/auth/password-reset/{token}", tags=["auth"], operation_id="lookupPasswordReset")
@@ -213,12 +225,12 @@ async def lookup_password_reset(token: str, db: DbSession, response: Response) -
 
 @router.post("/auth/password-reset", tags=["auth"], operation_id="redeemPasswordReset")
 async def redeem_password_reset(
-    body: PasswordResetRedeem, db: DbSession, response: Response
+    body: PasswordResetRedeem, db: DbSession, response: Response, media: Media
 ) -> LoginResult:
     user = await password_reset.redeem(db, body.token, body.new_password)
     await end_sessions(db, user.id)
     await issue_session(db, response, user.id)
-    return LoginResult(me=Me.from_user(user), is_new=False)
+    return LoginResult(me=_me_of(user, media), is_new=False)
 
 
 @router.post(
@@ -233,12 +245,12 @@ async def logout(me: CurrentUser, db: DbSession, response: Response) -> None:
 
 # ---------------------------------------------------------------- me
 @router.get("/me", tags=["me"], operation_id="getMe")
-async def get_me(me: CurrentUser, db: DbSession) -> Me:
-    return _me_view(await _me(db, me), me)
+async def get_me(me: CurrentUser, db: DbSession, media: Media) -> Me:
+    return _me_view(await _me(db, me), me, media)
 
 
 @router.patch("/me", tags=["me"], operation_id="updateMe")
-async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
+async def update_me(body: MePatch, me: CurrentUser, db: DbSession, media: Media) -> Me:
     if "bank" in body.model_fields_set:
         impersonation.forbid(me)  # SPEC §4: never redirect a member's payments
         await pay_methods.set_bank(db, me.user_id, body.bank)
@@ -246,7 +258,7 @@ async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     if body.display_name is not None:
         user.display_name = body.display_name
         await db.flush()
-    return _me_view(user, me)
+    return _me_view(user, me, media)
 
 
 @router.put(
@@ -279,12 +291,17 @@ async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession, reques
         }
     },
 )
-async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
+async def put_pay_qr(
+    request: Request, me: CurrentUser, db: DbSession, media: Media, tasks: BackgroundTasks
+) -> Me:
     """Raw image body; the content-type guard already admitted only image/png|jpeg (SPEC §6).
     The type that counts is the one the bytes say (SPEC §4 *Static QR*)."""
     impersonation.forbid(me)
     raw = await _read_capped(request, qrimage.MAX_BYTES)
-    return _me_view(await pay_methods.put_qr(db, me.user_id, raw), me)
+    user, old = await pay_methods.put_qr(db, media, me.user_id, raw)
+    if old is not None:  # after the response, so after COMMIT (SPEC §4 Media storage)
+        tasks.add_task(media.discard, [old])
+    return _me_view(user, me, media)
 
 
 @router.delete(
@@ -294,9 +311,13 @@ async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
     status_code=204,
     response_class=Response,
 )
-async def delete_pay_qr(me: CurrentUser, db: DbSession) -> None:
+async def delete_pay_qr(
+    me: CurrentUser, db: DbSession, media: Media, tasks: BackgroundTasks
+) -> None:
     impersonation.forbid(me)
-    await pay_methods.delete_qr(db, me.user_id)
+    old = await pay_methods.delete_qr(db, me.user_id)
+    if old is not None:
+        tasks.add_task(media.discard, [old])
 
 
 # ---------------------------------------------------------------- invites
@@ -395,16 +416,6 @@ async def uncut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
     await tree.uncut(db, me, id)
 
 
-@router.get("/users/{id}/pay-qr", tags=["users"], operation_id="getPayQr", response_class=Response)
-async def get_pay_qr(id: UUID, me: CurrentUser, db: DbSession) -> Response:
-    data, mime = await pay_methods.get_qr(db, id)
-    return Response(
-        content=data,
-        media_type=mime,
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"},
-    )
-
-
 @router.post(
     "/users/{id}/password-reset",
     tags=["tree"],
@@ -428,6 +439,7 @@ async def impersonate_user(
     db: DbSession,
     response: Response,
     own_token: Annotated[str, Cookie(alias=SESSION_COOKIE)],
+    media: Media,
 ) -> Me:
     started = await impersonation.start(db, me, id)
     actor = await _me(db, me)
@@ -435,8 +447,8 @@ async def impersonate_user(
         response, own_token, name=IMPERSONATOR_COOKIE, max_age=started.actor_seconds_left
     )
     set_session_cookie(response, started.token, max_age=int(impersonation.TTL.total_seconds()))
-    return Me.from_user(
-        started.target, UserRef(id=actor.id, display_name=actor.display_name, active=True)
+    return _me_of(
+        started.target, media, UserRef(id=actor.id, display_name=actor.display_name, active=True)
     )
 
 
@@ -445,6 +457,7 @@ async def impersonate_user(
 )
 async def end_impersonation(
     db: DbSession,
+    media: Media,
     actor_token: Annotated[str | None, Cookie(alias=IMPERSONATOR_COOKIE)] = None,
     session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> Me | Response:
@@ -462,7 +475,7 @@ async def end_impersonation(
         clear_impersonator_cookie(gone)
         return gone
     user = await _me(db, actor)
-    resp = Response(content=Me.from_user(user).model_dump_json(), media_type="application/json")
+    resp = Response(content=_me_of(user, media).model_dump_json(), media_type="application/json")
     set_session_cookie(resp, actor_token)
     clear_impersonator_cookie(resp)
     return resp

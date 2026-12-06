@@ -9,6 +9,7 @@ from fastapi import APIRouter, Response
 from snc import balances, banks, bill_views, bills
 from snc.auth import CurrentUser
 from snc.db import DbSession
+from snc.media import Media
 from snc.routers._common import Cursor, Limit
 from snc.schemas.bills import (
     Balances,
@@ -110,6 +111,7 @@ async def get_share_payment(
     debtor_id: UUID,
     me: CurrentUser,
     db: DbSession,
+    media: Media,
 ) -> SharePayment:
     p = await bills.payment(db, me.user_id, id, debtor_id)
     qr = None
@@ -127,7 +129,7 @@ async def get_share_payment(
         amount_vnd=p.amount_vnd,
         memo=p.memo,
         vietqr=qr,
-        image_url=None if qr else f"/api/users/{p.creditor.id}/pay-qr",
+        image_url=None if qr else media.url(p.creditor.pay_qr_key),
     )
 
 

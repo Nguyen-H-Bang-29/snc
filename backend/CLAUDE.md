@@ -38,6 +38,11 @@ uv run alembic check                  # models ↔ migrations drift
   (largest remainder), `vietqr.py` (EMVCo payload, CRC, memo), `textfold.py` (ASCII fold)
 - `pay_methods.py` bank account / static QR + the §4 invariant (user row lock, shared with
   `bills.create`) · `qrimage.py` sniff + re-encode (Pillow) · `banks.py` NAPAS snapshot loader
+- `media.py` SPEC §4 Media storage (obstore): `MediaStore` put/remove/discard/listing, random
+  keys, Cloudflare purge; `Media` dependency. Replaced objects are discarded in a BackgroundTask,
+  i.e. after COMMIT. Dev = local dir mounted at `/media` (`media_files.py`); tests get a
+  `MemoryStore` per test (`conftest._fresh_limits`) and a SeaweedFS container for real S3.
+- `admin.py sweep-media [--dry-run]` deletes unreferenced objects older than 1 h
 - `spa.py` serves the SPA build when `SNC_SPA_DIR` is set (200.html fallback, immutable `_app/immutable`)
 - `admin.py` operator CLI: `uv run python -m snc.admin create-root EMAIL NAME` (fresh DB only)
 - `data/` package data (common-password list; provenance in `data/README.md`)
@@ -91,6 +96,9 @@ Secrets come only from env / `.env` (git-ignored, mode 600). Never commit them o
 - VietQR acceptance: scan a generated payload with 3 real banking apps (manual; NEXT_ITERATION).
 - Google OIDC: optional and off this iteration (SPEC v0.11). Empty `SNC_GOOGLE_CLIENT_ID` →
   `googleStart` / `googleCallback` answer 404 `not_found`; the real flow is still a stub.
+- Media (SPEC v0.16): R2 bucket `snc-media` behind `https://img.snc.sarl`, provisioned
+  2026-12-06 (FINDINGS F8); `SNC_MEDIA_*` / `SNC_CF_*` are Fly secrets on `snc-sarl`. Images are
+  not in `pg_dump`. `sweep-media` still needs a schedule (deploy).
 - Bank list: committed snapshot `src/snc/data/banks.json` (2026-12-06, provenance in
   `data/README.md`); refresh by hand, never fetch at runtime.
 - Public origin: `https://snc.sarl` on Fly.io (SPEC v0.11 §1/§7); `SNC_CLIENT_IP_HEADER=fly-client-ip` there.

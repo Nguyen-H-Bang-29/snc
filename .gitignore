@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+backend/var/   # dev media store (SNC_MEDIA_DIR)
 # Node
 node_modules/
 .svelte-kit/

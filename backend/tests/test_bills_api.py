@@ -331,6 +331,7 @@ async def test_payment_falls_back_to_the_image(c: Api, people: People) -> None:
         "/api/me/pay-qr", content=png, headers={"content-type": "image/png"}
     )
     assert up.status_code == 200, up.text
+    url = up.json()["pay_qr_url"]
     bill = await c.create(people.cred, draft(people.a))
     p = (
         await (await c.as_(people.cred)).get(
@@ -338,4 +339,4 @@ async def test_payment_falls_back_to_the_image(c: Api, people: People) -> None:
         )
     ).json()
     assert (p["method"], p["vietqr"]) == ("image", None)
-    assert p["image_url"] == f"/api/users/{people.cred.id}/pay-qr"
+    assert p["image_url"] == url

@@ -96,13 +96,15 @@ class Me(ResponseModel):
     is_root: bool
     can_invite: bool
     bank: BankAccount | None
-    has_pay_qr: bool
+    pay_qr_url: str | None
     created_at: Timestamp
     impersonated_by: UserRef | None
 
     @classmethod
-    def from_user(cls, u: User, impersonated_by: UserRef | None = None) -> Me:
-        """Never touches the deferred ``pay_qr`` blob: ``pay_qr_type`` says whether one exists."""
+    def from_user(
+        cls, u: User, *, pay_qr_url: str | None, impersonated_by: UserRef | None = None
+    ) -> Me:
+        """``pay_qr_url`` = ``MediaStore.url(u.pay_qr_key)``; the schema doesn't know the origin."""
         bank = (
             None
             if u.bank_bin is None or u.bank_account_no is None or u.bank_account_name is None
@@ -119,7 +121,7 @@ class Me(ResponseModel):
             is_root=u.parent_id is None,
             can_invite=u.can_invite,
             bank=bank,
-            has_pay_qr=u.pay_qr_type is not None,
+            pay_qr_url=pay_qr_url,
             created_at=u.created_at,
             impersonated_by=impersonated_by,
         )

@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import io
 
+import obstore
 import pytest
-from httpx import AsyncClient
+from fastapi import FastAPI
+from httpx import AsyncClient, Response
 from PIL import Image, PngImagePlugin
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from snc import media
+from snc.media import MediaStore
 from snc.models import Bill, BillShare, User
 from snc.settings import SESSION_COOKIE
 from tests.factories import make_session, make_user
+from tests.fakes import RecordingPurger
 
 pytestmark = pytest.mark.db
 
@@ -97,111 +102,154 @@ async def test_removing_bank_is_fine_with_a_qr_or_no_open_bill(
 
     await api.patch("/api/me", json={"bank": _bank()})
     await _open_bill(db, me)
-    await api.put("/api/me/pay-qr", content=_png(), headers={"content-type": "image/png"})
+    await _put(api, _png())
     assert (await api.patch("/api/me", json={"bank": None})).status_code == 200
 
 
 # ---------------------------------------------------------------- static QR
-async def test_png_upload_is_reencoded_and_served_with_nosniff(
-    api: AsyncClient, db: AsyncSession
+async def _put(api: AsyncClient, body: bytes, ct: str = "image/png") -> Response:
+    return await api.put("/api/me/pay-qr", content=body, headers={"content-type": ct})
+
+
+def _media(app: FastAPI) -> MediaStore:
+    store: MediaStore = app.state.media
+    return store
+
+
+async def _stored(app: FastAPI, url: str) -> bytes:
+    store = _media(app)
+    key = url.removeprefix(store.public_base + "/")
+    return bytes(await (await obstore.get_async(store.store, key)).bytes_async())
+
+
+async def _exists(app: FastAPI, url: str) -> bool:
+    try:
+        await _stored(app, url)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+async def test_png_upload_is_reencoded_and_stored_under_a_random_key(
+    api: AsyncClient, db: AsyncSession, app: FastAPI
 ) -> None:
-    me = await _me(api, db)
-    resp = await api.put(
-        "/api/me/pay-qr", content=_png(text="secret"), headers={"content-type": "image/png"}
-    )
+    await _me(api, db)
+    resp = await _put(api, _png(text="secret"))
     assert resp.status_code == 200, resp.text
-    assert resp.json()["has_pay_qr"] is True
+    url: str = resp.json()["pay_qr_url"]
 
-    got = await api.get(f"/api/users/{me.id}/pay-qr")
-
-    assert got.headers["content-type"] == "image/png"
-    assert got.headers["x-content-type-options"] == "nosniff"
-    assert b"secret" not in got.content
-    with Image.open(io.BytesIO(got.content)) as im:
+    assert url.startswith("https://img.test/")
+    assert media.KEY_RE.match(url.removeprefix("https://img.test/"))
+    assert url.endswith(".png")
+    stored = await _stored(app, url)
+    assert b"secret" not in stored
+    with Image.open(io.BytesIO(stored)) as im:
         assert (im.format, im.mode, im.size) == ("PNG", "RGBA", (8, 8))
+    assert (await api.get("/api/me")).json()["pay_qr_url"] == url
 
 
 async def test_type_comes_from_the_bytes_and_exif_is_dropped(
-    api: AsyncClient, db: AsyncSession
+    api: AsyncClient, db: AsyncSession, app: FastAPI
 ) -> None:
-    me = await _me(api, db)
+    await _me(api, db)
     jpeg = _jpeg_with_exif()
     assert b"SecretCam" in jpeg
-    resp = await api.put("/api/me/pay-qr", content=jpeg, headers={"content-type": "image/png"})
+    resp = await _put(api, jpeg, "image/png")
     assert resp.status_code == 200, resp.text
 
-    got = await api.get(f"/api/users/{me.id}/pay-qr")
-
-    assert got.headers["content-type"] == "image/jpeg"
-    assert b"SecretCam" not in got.content
+    url: str = resp.json()["pay_qr_url"]
+    assert url.endswith(".jpg")
+    assert b"SecretCam" not in await _stored(app, url)
 
 
 async def test_exif_rotation_is_applied_before_it_is_dropped(
-    api: AsyncClient, db: AsyncSession
+    api: AsyncClient, db: AsyncSession, app: FastAPI
 ) -> None:
-    me = await _me(api, db)
+    await _me(api, db)
     exif = Image.Exif()
     exif[0x0112] = 6  # Orientation: rotate 90° CW to display
     out = io.BytesIO()
     Image.new("RGB", (16, 8), (0, 0, 0)).save(out, format="JPEG", exif=exif)
-    await api.put("/api/me/pay-qr", content=out.getvalue(), headers={"content-type": "image/jpeg"})
+    url: str = (await _put(api, out.getvalue(), "image/jpeg")).json()["pay_qr_url"]
 
-    got = await api.get(f"/api/users/{me.id}/pay-qr")
-
-    with Image.open(io.BytesIO(got.content)) as im:
+    with Image.open(io.BytesIO(await _stored(app, url))) as im:
         assert im.size == (8, 16)
         assert im.getexif().get(0x0112) is None
 
 
+async def test_replacing_deletes_and_purges_the_old_object(
+    api: AsyncClient, db: AsyncSession, app: FastAPI
+) -> None:
+    await _me(api, db)
+    first: str = (await _put(api, _png())).json()["pay_qr_url"]
+    second: str = (await _put(api, _png((9, 9)))).json()["pay_qr_url"]
+
+    assert first != second
+    assert not await _exists(app, first)
+    assert await _exists(app, second)
+    purger = _media(app).purger
+    assert isinstance(purger, RecordingPurger)
+    assert purger.purged == [first]
+
+
+async def test_storage_outage_is_503_and_keeps_the_old_image(
+    api: AsyncClient, db: AsyncSession, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _me(api, db)
+    old: str = (await _put(api, _png())).json()["pay_qr_url"]
+
+    async def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("bucket unreachable")
+
+    monkeypatch.setattr(media.obstore, "put_async", boom)
+    resp = await _put(api, _png((9, 9)))
+
+    assert (resp.status_code, resp.json()["code"]) == (503, "service_unavailable")
+    assert (await api.get("/api/me")).json()["pay_qr_url"] == old
+    assert await _exists(app, old)
+
+
 async def test_not_an_image_is_415(api: AsyncClient, db: AsyncSession) -> None:
     await _me(api, db)
-    resp = await api.put(
-        "/api/me/pay-qr", content=b"GIF89a....", headers={"content-type": "image/png"}
-    )
+    resp = await _put(api, b"GIF89a....")
     assert (resp.status_code, resp.json()["code"]) == (415, "unsupported_media_type")
 
 
 async def test_corrupt_png_is_422(api: AsyncClient, db: AsyncSession) -> None:
     await _me(api, db)
-    resp = await api.put(
-        "/api/me/pay-qr", content=_png()[:40], headers={"content-type": "image/png"}
-    )
+    resp = await _put(api, _png()[:40])
     assert (resp.status_code, resp.json()["code"]) == (422, "validation_failed")
 
 
 async def test_too_many_pixels_is_422_before_decoding(api: AsyncClient, db: AsyncSession) -> None:
     await _me(api, db)
-    resp = await api.put(
-        "/api/me/pay-qr", content=_png((4097, 1)), headers={"content-type": "image/png"}
-    )
+    resp = await _put(api, _png((4097, 1)))
     assert resp.status_code == 422
     assert "4096" in resp.json()["detail"]
 
 
 async def test_over_one_mib_is_413(api: AsyncClient, db: AsyncSession) -> None:
     await _me(api, db)
-    resp = await api.put(
-        "/api/me/pay-qr",
-        content=b"\x89PNG\r\n\x1a\n" + b"\0" * (1024 * 1024),
-        headers={"content-type": "image/png"},
-    )
+    resp = await _put(api, b"\x89PNG\r\n\x1a\n" + b"\0" * (1024 * 1024))
     assert (resp.status_code, resp.json()["code"]) == (413, "payload_too_large")
 
 
 async def test_delete_qr_respects_the_invariant_and_is_idempotent(
-    api: AsyncClient, db: AsyncSession
+    api: AsyncClient, db: AsyncSession, app: FastAPI
 ) -> None:
     me = await _me(api, db)
-    await api.put("/api/me/pay-qr", content=_png(), headers={"content-type": "image/png"})
+    url: str = (await _put(api, _png())).json()["pay_qr_url"]
     await _open_bill(db, me)
 
     blocked = await api.delete("/api/me/pay-qr", headers=JSON_CT)
     assert (blocked.status_code, blocked.json()["code"]) == (409, "payment_method_in_use")
+    assert await _exists(app, url)
 
     await api.patch("/api/me", json={"bank": _bank()})
     assert (await api.delete("/api/me/pay-qr", headers=JSON_CT)).status_code == 204
     assert (await api.delete("/api/me/pay-qr", headers=JSON_CT)).status_code == 204
-    assert (await api.get(f"/api/users/{me.id}/pay-qr")).status_code == 404
+    assert (await api.get("/api/me")).json()["pay_qr_url"] is None
+    assert not await _exists(app, url)
 
 
 async def test_banks_list(api: AsyncClient, db: AsyncSession) -> None:
