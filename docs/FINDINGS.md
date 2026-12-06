@@ -15,21 +15,26 @@ Rules
 ## Open
 
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
-- **From** backend · **Owner** main (deploy); the Cloudflare steps need Bang (account access)
-- **Evidence** SPEC v0.16 moves QR images out of Postgres into R2 served from `https://img.snc.sarl`.
-  Nothing in `deploy/` provisions it yet.
-- **Expected**
-  - **Cloudflare:**
-    - an R2 bucket (location hint APAC), with custom domain `img.snc.sarl` and `r2.dev` left disabled;
-    - Smart Tiered Cache on;
-    - a response-header transform rule on `img.snc.sarl` adding `X-Content-Type-Options: nosniff`;
-    - an R2 API token (Object Read & Write, that bucket only);
-    - an API token with only Zone → Cache Purge on `snc.sarl`.
-  - **Fly:** the tokens as `snc-sarl` secrets; non-secret media env in `deploy/fly.toml`. The backend PR will
-    name the exact variables in `backend/.env.example`.
-  - **`deploy/README.md`:** a schedule for `python -m snc.admin sweep-media`, and a note that images are not in
-    `pg_dump`.
-- **Meanwhile** The backend develops against a local-directory store; prod needs this before the backend PR deploys.
+- **From** backend · **Owner** main (deploy)
+- **Done** (by the backend session, with Bang's temporary token, 2026-12-06)
+  - **R2:** bucket `snc-media` (location APAC), custom domain `img.snc.sarl` (SSL active), `r2.dev` disabled.
+  - **`snc.sarl` zone:** Smart Tiered Cache on; response-header transform rule "SNC media: nosniff" on
+    `img.snc.sarl`.
+  - **Two tokens:**
+    - `snc-media-r2 (snc-sarl API)`: Workers R2 Storage Bucket Item Write, `snc-media` only; its S3 keys
+      are derived from it.
+    - `snc-cache-purge (snc-sarl API)`: Cache Purge on `snc.sarl` only.
+  - **Fly secrets staged on `snc-sarl`:** `SNC_MEDIA_S3_ENDPOINT`, `SNC_MEDIA_BUCKET`, `SNC_MEDIA_S3_KEY_ID`,
+    `SNC_MEDIA_S3_SECRET`, `SNC_MEDIA_PUBLIC_URL`, `SNC_CF_ZONE_ID`, `SNC_CF_PURGE_TOKEN`. They go live
+    with the next deploy.
+  - **Smoke test** (object put, then fetched through `img.snc.sarl`):
+    - responses: 200, `image/png`, `public, max-age=31536000, immutable`, `nosniff`;
+    - `cf-cache-status`: MISS, then HIT;
+    - after purge and delete: 404.
+- **Still open**
+  - **`deploy/README.md`:** document the above, schedule `python -m snc.admin sweep-media` (lands with the
+    backend PR), and note that images are not in `pg_dump`.
+  - **Temporary token:** Bang deletes the bootstrap token in the dashboard and `~/.config/snc-cf-bootstrap`.
 
 ### F7 · frontend · static QR moves to a media URL (SPEC v0.16, openapi 0.16.0) (2026-12-06)
 - **From** backend · **Owner** frontend
