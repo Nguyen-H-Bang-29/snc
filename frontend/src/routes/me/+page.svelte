@@ -3,6 +3,7 @@
 	import { ApiError, api, unwrap } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import DisplayNameForm from '#lib/components/DisplayNameForm.svelte';
+	import EditButton from '#lib/components/EditButton.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PasswordSetForm from '#lib/components/PasswordSetForm.svelte';
 	import { formatDateTime } from '#lib/format.js';
@@ -62,14 +63,7 @@
 				</p>
 				{#if me.is_root}<p class="tag root">Người đứng đầu</p>{/if}
 			</div>
-			<button
-				type="button"
-				class="link"
-				aria-expanded={editing === 'name'}
-				onclick={() => toggle('name')}
-			>
-				Đổi tên
-			</button>
+			<EditButton label="Đổi tên" expanded={editing === 'name'} onclick={() => toggle('name')} />
 		</div>
 		{#if editing === 'name'}
 			<DisplayNameForm
@@ -90,14 +84,11 @@
 		<section class="card">
 			<div class="row">
 				<h2>Mật khẩu</h2>
-				<button
-					type="button"
-					class="link"
-					aria-expanded={editing === 'password'}
+				<EditButton
+					label={me.has_password ? 'Đổi mật khẩu' : 'Đặt mật khẩu'}
+					expanded={editing === 'password'}
 					onclick={() => toggle('password')}
-				>
-					{me.has_password ? 'Đổi' : 'Đặt mật khẩu'}
-				</button>
+				/>
 			</div>
 			{#if editing === 'password'}
 				<PasswordSetForm

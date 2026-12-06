@@ -279,8 +279,9 @@ export interface paths {
         /**
          * Upload or replace my static QR image (SPEC §4)
          * @description Raw image body. The only mutation not sent as JSON: image/png and image/jpeg are not
-         *     CORS-safelisted, so the CSRF defence still holds. Type is checked by magic bytes; the server
-         *     re-encodes to strip metadata. 403 impersonation_forbidden while impersonating.
+         *     CORS-safelisted, so the CSRF defence still holds. Type is checked by magic bytes; at most
+         *     4096 x 4096 px (422 otherwise, checked before full decode); the server re-encodes to strip
+         *     metadata. 403 impersonation_forbidden while impersonating.
          */
         put: operations["putPayQr"];
         post?: never;
@@ -538,9 +539,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Edit an event. Host only.
+         * Edit an event, or it and the rest of its series. Host only.
          * @description Raising or clearing capacity triggers waitlist promotion. Lowering it below the current going
-         *     units does not demote anyone; it only blocks new joins until there is room.
+         *     units does not demote anyone; it only blocks new joins until there is room. With
+         *     scope=following, starts_at applies as a shift to every affected event; the response is this event.
          */
         patch: operations["updateEvent"];
         trace?: never;
@@ -554,7 +556,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel (stays visible, marked). Host only. Idempotent. */
+        /**
+         * Cancel (stays visible, marked). Host only. Idempotent.
+         * @description With scope=following also cancels the later events of its series hosted by the caller.
+         */
         post: operations["cancelEvent"];
         delete?: never;
         options?: never;
@@ -572,8 +577,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Duplicate shifted by +7 days with an empty roster; the caller becomes host.
-         * @description All timestamps shift by 7 days, keeping local wall-clock time (Asia/Ho_Chi_Minh has no DST).
+         * Append weekly copies to the event's series; the caller hosts them.
+         * @description SPEC §4 Series. Copies go after the anchor (the series' latest non-cancelled occurrence, or this
+         *     event), one per week at the anchor's local wall-clock time (Asia/Ho_Chi_Minh has no DST), with
+         *     this event's fields and empty rosters. All or nothing. The response and Location are the first copy.
          */
         post: operations["repeatEvent"];
         delete?: never;
@@ -987,12 +994,19 @@ export interface components {
         EventCreate: components["schemas"]["EventFields"] & {
             /**
              * @description Also create this many weekly copies (+7 days each, same local wall-clock time, empty
-             *     rosters), atomically. Copies are independent events; there is no series. The response
-             *     and Location are the first event.
+             *     rosters), atomically, all in one new series (SPEC §4 Series). The response and Location
+             *     are the first event.
              * @default 0
              * @enum {integer}
              */
             repeat_weeks?: 0 | 4 | 8 | 12;
+        };
+        RepeatRequest: {
+            /**
+             * @description Weekly copies to append (UI chips 1 / 4 / 8 / 12).
+             * @default 1
+             */
+            weeks?: number;
         };
         EventPatch: components["schemas"]["EventFields"] & Record<string, never>;
         /** @enum {string} */
@@ -1017,6 +1031,8 @@ export interface components {
             starts_at: components["schemas"]["Timestamp"];
             location: string;
             capacity: number | null;
+            /** @description Weekly series this event belongs to (SPEC §4 Series); null for a one-off. */
+            series_id: components["schemas"]["Uuid"] | null;
             going_units: number;
             /** @description Waitlisted RSVPs (not units). */
             waitlist_count: number;
@@ -2211,7 +2227,10 @@ export interface operations {
     };
     updateEvent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description this (default) or following: this event and the later, non-cancelled events of its series hosted by the caller (SPEC §4 Series). */
+                scope?: "this" | "following";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -2245,7 +2264,10 @@ export interface operations {
     };
     cancelEvent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description this (default) or following (SPEC §4 Series). */
+                scope?: "this" | "following";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -2279,9 +2301,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RepeatRequest"];
+            };
+        };
         responses: {
-            /** @description New event. */
+            /** @description First new copy. */
             201: {
                 headers: {
                     Location: components["headers"]["Location"];
@@ -2293,6 +2319,8 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["ValidationFailed"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };

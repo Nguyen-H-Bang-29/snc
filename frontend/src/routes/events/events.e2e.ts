@@ -17,6 +17,7 @@ type Ev = Record<string, unknown> & {
 	roster: Rsvp[];
 	host: { id: string; display_name: string; active: boolean };
 	cancelled_at: string | null;
+	series_id: string | null;
 };
 
 const USERS: Record<string, string> = { u1: 'Minh', u2: 'Huy' };
@@ -28,7 +29,7 @@ const USERS: Record<string, string> = { u1: 'Minh', u2: 'Huy' };
 async function fakeEvents(page: Page) {
 	const as = { id: 'u1' };
 	const events = new Map<string, Ev>();
-	const sent: { method: string; path: string; body: unknown }[] = [];
+	const sent: { method: string; path: string; search: string; body: unknown }[] = [];
 	let seq = 0;
 
 	const going = (e: Ev) =>
@@ -55,9 +56,9 @@ async function fakeEvents(page: Page) {
 
 	await page.route('**/api/**', async (route) => {
 		const req = route.request();
-		const path = new URL(req.url()).pathname;
+		const { pathname: path, search } = new URL(req.url());
 		const body = req.postData() ? (req.postDataJSON() as Record<string, unknown>) : null;
-		sent.push({ method: req.method(), path, body });
+		sent.push({ method: req.method(), path, search, body });
 		if (csrfRejected(req)) return route.fulfill(problem(415, 'unsupported_media_type'));
 		const m = path.match(/^\/api\/events\/([^/]+)(\/[a-z]+)?$/);
 		const e = m ? events.get(m[1]) : undefined;
@@ -81,6 +82,7 @@ async function fakeEvents(page: Page) {
 					capacity: (body?.capacity as number | null) ?? null,
 					notes: body?.notes ?? '',
 					cancelled_at: null,
+					series_id: Number(body?.repeat_weeks ?? 0) > 0 ? `s${seq}` : null,
 					created_at: '2026-12-06T00:00:00Z',
 					updated_at: '2026-12-06T00:00:00Z',
 					roster: []
@@ -128,6 +130,25 @@ async function fakeEvents(page: Page) {
 					}
 				});
 			}
+			case 'POST /api/events/:id/repeat': {
+				// SPEC v0.15: n copies after the series' latest open occurrence (here: the source).
+				const weeks = Number(body?.weeks ?? 1);
+				e.series_id ??= `s${e.id}`;
+				let first: Ev | undefined;
+				for (let k = 1; k <= weeks; k++) {
+					const id = `e${++seq}`;
+					const at = new Date(Date.parse(String(e.starts_at)) + k * 7 * 86_400_000).toISOString();
+					const copy: Ev = { ...e, id, starts_at: at, roster: [], cancelled_at: null };
+					copy.host = { id: as.id, display_name: USERS[as.id], active: true };
+					events.set(id, copy);
+					first ??= copy;
+				}
+				return route.fulfill({ status: 201, json: view(first as Ev) });
+			}
+			case 'PATCH /api/events/:id':
+				if (e.host.id !== as.id) return route.fulfill(problem(403, 'forbidden'));
+				Object.assign(e, body);
+				return route.fulfill({ json: view(e) });
 			case 'POST /api/events/:id/cancel':
 				if (e.host.id !== as.id) return route.fulfill(problem(403, 'forbidden'));
 				e.cancelled_at = '2026-12-06T01:00:00Z';
@@ -164,6 +185,8 @@ test('create (with weekly repeat) -> join -> waitlist -> promote', async ({ page
 		repeat_weeks: 4
 	});
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Cầu lông tối T7');
+	await expect(page.locator('.activity')).toHaveText('Cầu lông · Hằng tuần');
+	await expect(page.getByRole('button', { name: 'Sửa sự kiện' })).toBeVisible(); // host, series
 	await expect(page.locator('.when')).toContainText('Thứ Bảy, 12/12 · 19:30');
 
 	// Host joins with a guest: full (2/2).
@@ -178,7 +201,7 @@ test('create (with weekly repeat) -> join -> waitlist -> promote', async ({ page
 	// Huy arrives: full, so he goes to the waitlist.
 	api.as.id = 'u2';
 	await page.reload();
-	await expect(page.getByRole('button', { name: 'Sửa' })).toHaveCount(0); // not host
+	await expect(page.getByLabel('Sửa sự kiện')).toHaveCount(0); // not host
 	await page.getByRole('button', { name: 'Vào danh sách chờ' }).click();
 	await expect(page.getByText('Bạn đang chờ chỗ · thứ 1')).toBeVisible();
 
@@ -206,7 +229,7 @@ test('host cancels after confirming; event stays visible, marked', async ({ page
 	await page.getByRole('button', { name: 'Huỷ sự kiện', exact: true }).click();
 	await expect(page.locator('.banner')).toHaveText('Đã huỷ');
 	await expect(page.getByText('Sự kiện đã bị huỷ.')).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Sửa' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Sửa sự kiện' })).toHaveCount(0);
 	expect(api.sent.some((c) => c.path === '/api/events/e1/cancel')).toBe(true);
 });
 
@@ -229,4 +252,87 @@ test('share copies the roster text when there is no share sheet', async ({ page,
 	expect(text).toContain('Thứ Bảy, 12/12 lúc 19:00');
 	expect(text).toContain('1. Minh');
 	expect(text).toMatch(/Tham gia: http:\/\/localhost:\d+\/events\/e1$/);
+});
+
+test('series: edit and cancel ask "this" or "this and following"', async ({ page }) => {
+	const api = await fakeEvents(page);
+	await page.goto('/events/new');
+	await page.getByLabel('Tên').fill('Cầu lông T7');
+	await page.getByLabel('Địa điểm').fill('Sân A');
+	await page.getByText('8 tuần').click();
+	await expect(page.getByText('bạn chọn chỉ một buổi hay cả các buổi sau')).toBeVisible();
+	await page.getByRole('button', { name: 'Tạo sự kiện' }).click();
+
+	// Edit: the sheet defaults to "this" (focused), and "following" carries through to the PATCH.
+	await page.getByRole('button', { name: 'Sửa sự kiện' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Sửa sự kiện lặp lại' });
+	await expect(sheet.getByRole('button', { name: 'Chỉ buổi này' })).toBeFocused();
+	await sheet.getByRole('button', { name: 'Buổi này và các buổi sau' }).click();
+	await expect(page).toHaveURL(/\/events\/e1\/edit\?scope=following$/);
+	await expect(page.getByRole('note')).toContainText('các buổi sau');
+	await page.getByLabel('Địa điểm').fill('Sân B');
+	await page.getByRole('button', { name: 'Lưu' }).click();
+	await expect(page).toHaveURL(/\/events\/e1$/);
+	const patch = api.sent.find((c) => c.method === 'PATCH');
+	expect(patch?.search).toBe('?scope=following');
+	expect(patch?.body).toEqual({ location: 'Sân B' });
+
+	// Esc closes the sheet without navigating.
+	await page.getByRole('button', { name: 'Sửa sự kiện' }).click();
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+	await expect(page).toHaveURL(/\/events\/e1$/);
+
+	// Cancel: the confirm offers both scopes.
+	await page.getByRole('button', { name: 'Huỷ sự kiện…' }).click();
+	await page.getByRole('button', { name: 'Buổi này và các buổi sau' }).click();
+	await expect(page.locator('.banner')).toHaveText('Đã huỷ');
+	expect(api.sent.find((c) => c.path === '/api/events/e1/cancel')?.search).toBe('?scope=following');
+});
+
+test('one-off events skip the scope question', async ({ page }) => {
+	const api = await fakeEvents(page);
+	await page.goto('/events/new');
+	await page.getByLabel('Tên').fill('Đá bóng');
+	await page.getByLabel('Địa điểm').fill('Sân A');
+	await page.getByRole('button', { name: 'Tạo sự kiện' }).click();
+	await expect(page.locator('.activity')).toHaveText('Cầu lông');
+	await page.getByRole('link', { name: 'Sửa sự kiện' }).click();
+	await expect(page).toHaveURL(/\/events\/e1\/edit$/);
+	await expect(page.getByRole('note')).toHaveCount(0);
+	await page.getByLabel('Địa điểm').fill('Sân C');
+	await page.getByRole('button', { name: 'Lưu' }).click();
+	await expect(page).toHaveURL(/\/events\/e1$/);
+	expect(api.sent.find((c) => c.method === 'PATCH')?.search).toBe('');
+});
+
+test('repeat: one sheet, 4 weeks by default, any of 1/4/8/12 in two taps', async ({ page }) => {
+	const api = await fakeEvents(page);
+	await page.goto('/events/new');
+	await page.getByLabel('Tên').fill('Cầu lông');
+	await page.getByLabel('Ngày').fill('2026-12-12');
+	await page.getByLabel('Địa điểm').fill('Sân A');
+	await page.getByRole('button', { name: 'Tạo sự kiện' }).click();
+	await expect(page).toHaveURL(/\/events\/e1$/);
+
+	await page.getByRole('button', { name: 'Lặp lại…' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Lặp lại hằng tuần' });
+	await expect(sheet.getByRole('radio', { name: '4 tuần' })).toBeChecked();
+	await expect(sheet.getByRole('button', { name: 'Thêm 4 tuần' })).toBeFocused();
+	await expect(sheet).toContainText('Bắt đầu từ tuần sau'); // one-off: no series yet
+	await sheet.getByRole('button', { name: 'Thêm 4 tuần' }).click();
+
+	await expect(page).toHaveURL(/\/events\/e2$/);
+	await expect(page.locator('.when')).toContainText('Thứ Bảy, 19/12');
+	await expect(page.locator('.activity')).toHaveText('Cầu lông · Hằng tuần');
+	const repeats = () => api.sent.filter((c) => c.path.endsWith('/repeat'));
+	expect(repeats().map((c) => c.body)).toEqual([{ weeks: 4 }]);
+
+	// Now in a series; picking another count changes the button.
+	await page.getByRole('button', { name: 'Lặp lại…' }).click();
+	await expect(sheet).toContainText('Thêm sau buổi cuối của chuỗi');
+	await sheet.getByText('1 tuần').click();
+	await sheet.getByRole('button', { name: 'Thêm 1 tuần' }).click();
+	await expect(page).toHaveURL(/\/events\/e6$/);
+	expect(repeats().map((c) => c.body)).toEqual([{ weeks: 4 }, { weeks: 1 }]);
 });

@@ -28,7 +28,7 @@ test('rename, then set a first password', async ({ page }) => {
 	await page.getByRole('button', { name: 'Đặt mật khẩu' }).click();
 	await expect(page.getByLabel('Mật khẩu hiện tại')).toHaveCount(0); // none set yet
 	await page.getByLabel(/Mật khẩu mới/).fill('a long passphrase');
-	await page.getByRole('button', { name: 'Đặt mật khẩu' }).last().click();
+	await page.getByRole('button', { name: 'Lưu mật khẩu' }).click();
 	await expect(page.getByText('Đã lưu mật khẩu.')).toBeVisible();
 
 	expect(calls.filter((c) => c.method !== 'GET').map((c) => c.body)).toEqual([
@@ -46,10 +46,10 @@ test('changing a password requires the current one', async ({ page }) => {
 	});
 	await page.route('**/api/me/password', (r) => r.fulfill(problem(400, 'credentials_invalid')));
 	await page.goto('/me');
-	await page.getByRole('button', { name: 'Đổi', exact: true }).click();
+	await page.getByRole('button', { name: 'Đổi mật khẩu' }).click();
 	await page.getByLabel('Mật khẩu hiện tại').fill('wrong one');
 	await page.getByLabel(/Mật khẩu mới/).fill('a long passphrase');
-	await page.getByRole('button', { name: 'Đổi mật khẩu' }).click();
+	await page.getByRole('button', { name: 'Lưu mật khẩu' }).click();
 	await expect(page.getByRole('alert')).toHaveText('Mật khẩu hiện tại không đúng.');
 });
 
