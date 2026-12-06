@@ -221,14 +221,19 @@ async def test_left_rows_hidden_and_rejoin_goes_to_the_back(c: Api, people: Peop
     assert after["my_rsvp"]["left_at"] is None
 
 
-async def test_leave_is_idempotent_and_reports_left(c: Api, people: People) -> None:
+async def test_leave_is_idempotent_and_left_reads_as_no_rsvp(c: Api, people: People) -> None:
+    """openapi EventSummary.my_rsvp: "null if none or left" (FINDINGS F1)."""
     ev = await c.create(people.host)
     await c.join(people.a, ev["id"])
     assert (await c.leave(people.a, ev["id"])).status_code == 200
     again = await c.leave(people.a, ev["id"])
     assert again.status_code == 200
-    assert again.json()["my_rsvp"]["status"] == "left"
+    assert again.json()["my_rsvp"] is None
     assert again.json()["roster"] == []
+    client = await c.as_(people.a)
+    assert (await client.get(f"/api/events/{ev['id']}")).json()["my_rsvp"] is None
+    (summary,) = (await client.get("/api/events")).json()["items"]
+    assert summary["my_rsvp"] is None
     never = await c.leave(people.b, ev["id"])
     assert (never.status_code, never.json()["my_rsvp"]) == (200, None)
 

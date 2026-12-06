@@ -135,7 +135,8 @@ async def view(db: AsyncSession, event: Event, caller: Caller) -> EventView:
     rsvps = await _rsvps(db, event.id)
     going = [r for r in rsvps if r.status == "going"]
     waiting = [r for r in rsvps if r.status == "waitlist"]
-    mine = next((r for r in rsvps if r.user.id == caller.user_id), None)
+    # openapi EventSummary.my_rsvp: null if none or left.
+    mine = next((r for r in rsvps if r.user.id == caller.user_id and r.status != "left"), None)
     return EventView(
         event=event,
         host=await _person(db, event.host_id),
@@ -412,7 +413,9 @@ async def list_page(
         me = await _person(db, caller.user_id)
         found = await db.execute(
             select(Rsvp).where(
-                Rsvp.user_id == caller.user_id, Rsvp.event_id.in_([r[0].id for r in rows])
+                Rsvp.user_id == caller.user_id,
+                Rsvp.event_id.in_([r[0].id for r in rows]),
+                Rsvp.status != "left",
             )
         )
         for r in found.scalars():
