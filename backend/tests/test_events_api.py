@@ -23,6 +23,7 @@ pytestmark = pytest.mark.db
 
 JSON_CT = {"content-type": "application/json"}  # SPEC §6: DELETE is a mutation too
 SOON = datetime.now(UTC).replace(microsecond=0) + timedelta(days=2)
+WEEK_TD = timedelta(days=7)
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,3 +500,74 @@ async def test_bad_scope_is_422(c: Api, people: People) -> None:
         f"/api/events/{ev['id']}/cancel?scope=all", json={}
     )
     assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------- repeat n weeks (SPEC v0.15)
+async def _repeat(c: Api, user: User, event_id: object, **body: Any) -> Response:
+    return await (await c.as_(user)).post(f"/api/events/{event_id}/repeat", json=body)
+
+
+async def test_repeat_n_weeks_from_a_one_off(c: Api, people: People, db: AsyncSession) -> None:
+    ev = await c.create(people.host)
+
+    resp = await _repeat(c, people.a, ev["id"], weeks=3)
+
+    assert resp.status_code == 201, resp.text
+    first = resp.json()
+    assert resp.headers["location"] == f"/api/events/{first['id']}"
+    series = await _series(db, first["series_id"])
+    assert [e.starts_at - SOON for e in series] == [WEEK_TD * k for k in range(4)]
+    assert [e.host_id for e in series[1:]] == [people.a.id] * 3
+
+
+async def test_repeat_from_mid_series_appends_after_the_last(
+    c: Api, people: People, db: AsyncSession
+) -> None:
+    first = await c.create(people.host, repeat_weeks=4)
+    w = await _series(db, first["series_id"])
+
+    resp = await _repeat(c, people.host, w[1].id)
+
+    assert resp.json()["starts_at"] == (w[4].starts_at + WEEK_TD).isoformat()
+    starts = [e.starts_at for e in await _series(db, first["series_id"])]
+    assert len(starts) == len(set(starts)) == 6
+
+
+async def test_repeat_skips_a_cancelled_tail_and_copies_the_tapped_fields(
+    c: Api, people: People, db: AsyncSession
+) -> None:
+    first = await c.create(people.host, repeat_weeks=4)
+    w = await _series(db, first["series_id"])
+    host = await c.as_(people.host)
+    await host.post(f"/api/events/{w[4].id}/cancel", json={})
+    await host.patch(f"/api/events/{w[1].id}", json={"title": "Đôi nam"})
+
+    copy = (await _repeat(c, people.host, w[1].id)).json()
+
+    assert copy["starts_at"] == (w[3].starts_at + WEEK_TD).isoformat()
+    assert copy["title"] == "Đôi nam"
+
+
+async def test_repeat_with_every_occurrence_cancelled_anchors_on_the_tapped_event(
+    c: Api, people: People
+) -> None:
+    ev = await c.create(people.host)
+    await (await c.as_(people.host)).post(f"/api/events/{ev['id']}/cancel", json={})
+
+    copy = (await _repeat(c, people.host, ev["id"], weeks=1)).json()
+
+    assert copy["starts_at"] == (SOON + WEEK_TD).isoformat()
+    assert copy["cancelled_at"] is None
+
+
+@pytest.mark.parametrize("weeks", [0, 13, "4"])
+async def test_repeat_weeks_out_of_range_is_422(c: Api, people: People, weeks: object) -> None:
+    ev = await c.create(people.host)
+    assert (await _repeat(c, people.host, ev["id"], weeks=weeks)).status_code == 422
+
+
+async def test_repeat_without_a_body_is_one_week(c: Api, people: People) -> None:
+    ev = await c.create(people.host)
+    resp = await (await c.as_(people.host)).post(f"/api/events/{ev['id']}/repeat", headers=JSON_CT)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["starts_at"] == (SOON + WEEK_TD).isoformat()
