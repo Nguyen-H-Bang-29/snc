@@ -30,7 +30,7 @@ test('password sign-in returns to ?next and remembers the method', async ({ page
 	await page.getByLabel('Mật khẩu', { exact: true }).fill('hunter2hunter2');
 	await page.getByRole('button', { name: 'Đăng nhập' }).click();
 	await expect(page).toHaveURL(/\/tree$/);
-	expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+	expect(calls.find((c) => c.path === '/api/auth/password/login')?.body).toEqual({
 		email: 'm@example.com',
 		password: 'hunter2hunter2'
 	});

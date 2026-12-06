@@ -1,5 +1,5 @@
-import { error, redirect } from '@sveltejs/kit';
-import { ApiError, api, section, unwrap, type Schemas } from '#lib/api/client.js';
+import { api, section, unwrap, type Schemas } from '#lib/api/client.js';
+import { failLoad, fetchMe } from '#lib/auth.js';
 import type { PageLoad } from './$types';
 
 type EventSummary = Schemas['EventSummary'];
@@ -21,20 +21,16 @@ async function upcomingEvents(fetch: typeof globalThis.fetch): Promise<EventSumm
 	return items;
 }
 
-export const load: PageLoad = async ({ fetch }) => {
+export const load: PageLoad = async ({ fetch, url }) => {
 	try {
 		// /me is essential (it is also the auth check); the rest degrade per section.
 		const [me, balances, events] = await Promise.all([
-			unwrap(api.GET('/me', { fetch })),
+			fetchMe(fetch),
 			section(unwrap(api.GET('/balances', { fetch }))),
 			section(upcomingEvents(fetch))
 		]);
 		return { me, balances, events };
 	} catch (e: unknown) {
-		if (e instanceof ApiError) {
-			if (e.status === 401) redirect(303, '/login');
-			error(e.status, e.problem?.title ?? 'Lỗi máy chủ');
-		}
-		throw e;
+		return failLoad(e, url);
 	}
 };

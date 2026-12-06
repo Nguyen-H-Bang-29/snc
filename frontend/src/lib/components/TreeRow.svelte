@@ -2,6 +2,9 @@
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { formatDateTime } from '#lib/format.js';
+	import { startImpersonation } from '#lib/impersonation.js';
+	import { session } from '#lib/session.svelte.js';
+	import { goto } from '$app/navigation';
 	import ShareLink from './ShareLink.svelte';
 
 	interface Props {
@@ -23,6 +26,8 @@
 	let reset = $state<Schemas['PasswordResetCreated'] | null>(null);
 
 	const cut = $derived(node.revoked_at !== null);
+	/** No nested impersonation and no reset links while impersonating (403 impersonation_forbidden). */
+	const impersonating = $derived(session.me?.impersonated_by != null);
 	const path = $derived({ params: { path: { id: node.id } } });
 
 	async function act(action: () => Promise<unknown>, refresh = true): Promise<void> {
@@ -46,6 +51,13 @@
 		act(() =>
 			unwrap(api.PATCH('/users/{id}', { ...path, body: { can_invite: !node.can_invite } }))
 		);
+
+	// A10: act as this member; the layout banner shows from the next screen on.
+	const impersonate = (): Promise<void> =>
+		act(async () => {
+			await startImpersonation(node.id);
+			await goto('/', { invalidateAll: true });
+		}, false);
 
 	const createReset = (): Promise<void> =>
 		act(async () => {
@@ -83,7 +95,15 @@
 				Được mời thành viên mới
 			</label>
 
-			{#if reset}
+			{#if node.active && !isMe && !impersonating}
+				<button type="button" class="primary" disabled={busy} onclick={impersonate}>
+					Xem với tư cách {node.display_name}
+				</button>
+			{/if}
+
+			{#if impersonating}
+				<!-- reset links are refused while impersonating -->
+			{:else if reset}
 				<ShareLink
 					url={reset.url}
 					text="Link đặt lại mật khẩu SNC của bạn:"

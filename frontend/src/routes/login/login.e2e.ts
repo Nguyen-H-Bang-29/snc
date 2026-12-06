@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { problem } from '../../lib/testing/e2e-stub';
 
 test.use({ viewport: { width: 360, height: 780 } });
 
@@ -10,6 +11,9 @@ test('email OTP sign-in lands on home', async ({ page }) => {
 		const path = new URL(req.url()).pathname;
 		if (req.method() === 'POST')
 			bodies.push({ path, body: req.postDataJSON() as unknown, ct: req.headers()['content-type'] });
+		// A 401 first asks whether a lapsed impersonation can be ended (SPEC §4); here it can't.
+		if (path === '/api/auth/impersonation/end')
+			return route.fulfill(problem(409, 'not_impersonating'));
 		if (path === '/api/auth/otp/request') return route.fulfill({ status: 204 });
 		if (path === '/api/auth/otp/verify') {
 			signedIn = true;
@@ -27,7 +31,8 @@ test('email OTP sign-in lands on home', async ({ page }) => {
 					can_invite: true,
 					bank: null,
 					has_pay_qr: false,
-					created_at: '2026-12-01T00:00:00Z'
+					created_at: '2026-12-01T00:00:00Z',
+					impersonated_by: null
 				}
 			});
 		}
@@ -68,6 +73,7 @@ test('email OTP sign-in lands on home', async ({ page }) => {
 	await expect(page.getByText('Chưa tải được công nợ.')).toBeVisible();
 	await expect(page.getByText('Chưa tải được sự kiện.')).toBeVisible();
 	expect(bodies).toEqual([
+		{ path: '/api/auth/impersonation/end', body: null, ct: 'application/json' },
 		{ path: '/api/auth/otp/request', body: { email: 'm@example.com' }, ct: 'application/json' },
 		{
 			path: '/api/auth/otp/verify',

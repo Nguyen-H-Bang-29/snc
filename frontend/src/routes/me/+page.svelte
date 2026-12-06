@@ -5,10 +5,14 @@
 	import DisplayNameForm from '#lib/components/DisplayNameForm.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PasswordSetForm from '#lib/components/PasswordSetForm.svelte';
+	import { formatDateTime } from '#lib/format.js';
+	import { setMe } from '#lib/session.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const me = $derived(data.me);
+	/** While impersonating, password changes and logout are refused (SPEC §4); Thoát is in the banner. */
+	const impersonating = $derived(me.impersonated_by !== null);
 
 	let editing = $state<'name' | 'password' | null>(null);
 	let notice = $state<string | null>(null);
@@ -36,6 +40,7 @@
 				return;
 			}
 		}
+		setMe(null);
 		await goto('/login', { replaceState: true, invalidateAll: true });
 	}
 </script>
@@ -81,35 +86,61 @@
 		<a href="/tree">Cây thành viên <span aria-hidden="true">›</span></a>
 	</nav>
 
-	<section class="card">
-		<div class="row">
-			<h2>Mật khẩu</h2>
-			<button
-				type="button"
-				class="link"
-				aria-expanded={editing === 'password'}
-				onclick={() => toggle('password')}
-			>
-				{me.has_password ? 'Đổi' : 'Đặt mật khẩu'}
-			</button>
-		</div>
-		{#if editing === 'password'}
-			<PasswordSetForm
-				hasPassword={me.has_password}
-				email={me.email}
-				ondone={() => saved('Đã lưu mật khẩu.')}
-			/>
+	{#if !impersonating}
+		<section class="card">
+			<div class="row">
+				<h2>Mật khẩu</h2>
+				<button
+					type="button"
+					class="link"
+					aria-expanded={editing === 'password'}
+					onclick={() => toggle('password')}
+				>
+					{me.has_password ? 'Đổi' : 'Đặt mật khẩu'}
+				</button>
+			</div>
+			{#if editing === 'password'}
+				<PasswordSetForm
+					hasPassword={me.has_password}
+					email={me.email}
+					ondone={() => saved('Đã lưu mật khẩu.')}
+				/>
+			{:else}
+				<p class="muted">
+					{me.has_password
+						? 'Đã đặt. Bạn có thể đăng nhập bằng email và mật khẩu.'
+						: 'Chưa đặt. Hiện bạn đăng nhập bằng mã qua email.'}
+				</p>
+			{/if}
+		</section>
+	{/if}
+
+	<section class="card" aria-labelledby="imp-heading">
+		<h2 id="imp-heading">Ai đã xem với tư cách bạn</h2>
+		{#if !data.impersonations.ok}
+			<p class="muted">Chưa tải được.</p>
+		{:else if data.impersonations.data.length === 0}
+			<p class="muted">Chưa ai trong 30 ngày qua.</p>
 		{:else}
-			<p class="muted">
-				{me.has_password
-					? 'Đã đặt. Bạn có thể đăng nhập bằng email và mật khẩu.'
-					: 'Chưa đặt. Hiện bạn đăng nhập bằng mã qua email.'}
-			</p>
+			<ul class="imps">
+				{#each data.impersonations.data as imp (imp.started_at)}
+					<li>
+						<strong>{imp.actor.display_name}</strong>
+						<span class="muted">
+							{formatDateTime(imp.started_at)} – {imp.ended_at === null
+								? `hết hạn ${formatDateTime(imp.expires_at)}`
+								: formatDateTime(imp.ended_at)}
+						</span>
+					</li>
+				{/each}
+			</ul>
 		{/if}
 	</section>
 
-	<button type="button" class="secondary signout" onclick={signOut}>Đăng xuất</button>
-	{#if signOutError}<p class="error" role="alert">{signOutError}</p>{/if}
+	{#if !impersonating}
+		<button type="button" class="secondary signout" onclick={signOut}>Đăng xuất</button>
+		{#if signOutError}<p class="error" role="alert">{signOutError}</p>{/if}
+	{/if}
 </main>
 
 <style>
@@ -189,6 +220,20 @@
 	.links span {
 		font-size: var(--text-lg);
 		color: var(--c-muted);
+	}
+	.imps {
+		list-style: none;
+		margin: var(--space-2) 0 0;
+		padding: 0;
+	}
+	.imps li {
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-2) 0;
+		border-top: 1px solid var(--c-line);
+	}
+	.imps li:first-child {
+		border-top: 0;
 	}
 	.signout {
 		margin-top: var(--space-4);

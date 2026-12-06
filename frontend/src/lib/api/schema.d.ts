@@ -88,6 +88,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/impersonation/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop impersonating and return to the actor's own session
+         * @description Uses only the __Host-snc_impersonator cookie, so it also works after the impersonation
+         *     session expired. Deletes the impersonation session, records ended_at, restores the actor's
+         *     session cookie and clears the impersonator cookie.
+         */
+        post: operations["endImpersonation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -97,7 +119,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End the current session */
+        /**
+         * End the current session
+         * @description 403 impersonation_forbidden while impersonating (use endImpersonation).
+         */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -205,6 +230,23 @@ export interface paths {
         patch: operations["updateMe"];
         trace?: never;
     };
+    "/me/impersonations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who acted as me in the last 30 days, newest first (SPEC §4 Impersonation) */
+        get: operations["listMyImpersonations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/password": {
         parameters: {
             query?: never;
@@ -215,7 +257,7 @@ export interface paths {
         get?: never;
         /**
          * Set or change own password
-         * @description current_password is required when a password is already set. Deletes all other sessions.
+         * @description current_password is required when a password is already set. Deletes all other sessions. 403 impersonation_forbidden while impersonating.
          */
         put: operations["setPassword"];
         post?: never;
@@ -391,6 +433,29 @@ export interface paths {
          * @description 24 h, single use; replaces any unused link for that user. The caller sends it out of band.
          */
         post: operations["createPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/impersonate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act as a member the caller manages (SPEC §4 Impersonation, A10)
+         * @description Sets __Host-snc_session to a new 1 h, non-sliding session for the target and moves the caller's
+         *     own session token into __Host-snc_impersonator. Returns the target's Me with impersonated_by set.
+         *     403 forbidden unless the caller manages the target and the target is active; 403
+         *     impersonation_forbidden when the caller is already impersonating.
+         */
+        post: operations["impersonateUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -752,7 +817,7 @@ export interface components {
             errors?: components["schemas"]["FieldError"][];
         };
         /** @enum {string} */
-        ProblemCode: "unauthenticated" | "forbidden" | "not_found" | "validation_failed" | "unsupported_media_type" | "payload_too_large" | "rate_limited" | "otp_invalid" | "invite_invalid" | "invite_redeemed" | "cannot_invite" | "cannot_cut_root" | "event_cancelled" | "guests_exceed_capacity" | "bill_locked" | "bill_voided" | "creditor_share_immutable" | "creditor_no_payment" | "payment_method_in_use" | "not_share_party" | "internal_error" | "service_unavailable" | "email_unavailable" | "credentials_invalid" | "email_taken" | "reset_invalid";
+        ProblemCode: "unauthenticated" | "forbidden" | "not_found" | "validation_failed" | "unsupported_media_type" | "payload_too_large" | "rate_limited" | "otp_invalid" | "invite_invalid" | "invite_redeemed" | "cannot_invite" | "cannot_cut_root" | "event_cancelled" | "guests_exceed_capacity" | "bill_locked" | "bill_voided" | "creditor_share_immutable" | "creditor_no_payment" | "payment_method_in_use" | "not_share_party" | "internal_error" | "service_unavailable" | "email_unavailable" | "credentials_invalid" | "email_taken" | "reset_invalid" | "impersonation_forbidden" | "not_impersonating";
         FieldError: {
             /** @description Path to the offending field, e.g. ["body", "participants", 2, "amount_vnd"]. */
             loc: (string | number)[];
@@ -838,6 +903,15 @@ export interface components {
             /** @description A static QR image is uploaded (GET /users/{id}/pay-qr). */
             has_pay_qr: boolean;
             created_at: components["schemas"]["Timestamp"];
+            /** @description Set while a manager is acting as this user (SPEC §4); the UI shows the impersonation banner. */
+            impersonated_by: components["schemas"]["UserRef"] | null;
+        };
+        Impersonation: {
+            actor: components["schemas"]["UserRef"];
+            started_at: components["schemas"]["Timestamp"];
+            expires_at: components["schemas"]["Timestamp"];
+            /** @description null if it was never ended explicitly (it then lapsed at expires_at). */
+            ended_at: components["schemas"]["Timestamp"] | null;
         };
         MePatch: {
             display_name?: components["schemas"]["DisplayName"];
@@ -1125,7 +1199,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Authenticated but not allowed (code: forbidden | cannot_invite | not_share_party). */
+        /** @description Authenticated but not allowed (code: forbidden | cannot_invite | not_share_party | impersonation_forbidden). */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -1164,7 +1238,7 @@ export interface components {
         /**
          * @description State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
          *     bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use |
-         *     email_taken.
+         *     email_taken | not_impersonating.
          */
         Conflict: {
             headers: {
@@ -1374,6 +1448,40 @@ export interface operations {
             };
             /** @description Google sign-in is not configured (SPEC §4). */
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    endImpersonation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Back as the actor. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["SetSessionCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The actor's own session is gone (code: unauthenticated); both cookies are cleared. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            415: components["responses"]["UnsupportedMediaType"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1588,6 +1696,29 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    listMyImpersonations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Impersonations of the current user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Impersonation"][];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     setPassword: {
         parameters: {
             query?: never;
@@ -1610,6 +1741,7 @@ export interface operations {
             };
             400: components["responses"]["CredentialsInvalid"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["ValidationFailed"];
             429: components["responses"]["RateLimited"];
@@ -1905,6 +2037,35 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    impersonateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Now acting as the target. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["SetSessionCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            415: components["responses"]["UnsupportedMediaType"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };

@@ -20,6 +20,10 @@ export function errorMessage(e: unknown): string {
 			return 'Sự kiện đã bị huỷ.';
 		case 'guests_exceed_capacity':
 			return 'Không đủ chỗ cho thêm khách.';
+		case 'impersonation_forbidden':
+			return 'Không làm được khi đang xem với tư cách người khác. Bấm Thoát trước.';
+		case 'not_impersonating':
+			return 'Bạn không còn ở chế độ xem với tư cách người khác.';
 		case 'credentials_invalid':
 			return 'Email hoặc mật khẩu không đúng.';
 		case 'email_taken':

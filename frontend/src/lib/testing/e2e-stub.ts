@@ -20,6 +20,7 @@ export const me = (over: Record<string, unknown> = {}) => ({
 	bank: null,
 	has_pay_qr: false,
 	created_at: '2026-12-01T00:00:00Z',
+	impersonated_by: null,
 	...over
 });
 
@@ -52,6 +53,8 @@ export async function stubApi(page: Page, handler: Handler): Promise<Call[]> {
 		});
 		if (csrfRejected(req)) return route.fulfill(problem(415, 'unsupported_media_type'));
 		const res = handler(req);
+		if (res === undefined && key(req) === 'POST /api/auth/impersonation/end')
+			return route.fulfill(problem(409, 'not_impersonating')); // the backend's answer without the cookie
 		if (res === undefined) return route.fulfill(problem(501, 'not_implemented'));
 		if (res.json === undefined) return route.fulfill({ status: res.status ?? 204 });
 		return route.fulfill({ status: res.status ?? 200, json: res.json });
