@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, datetime
-from typing import Annotated, Final
+from typing import Annotated, Final, cast
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, Strict
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    Strict,
+    model_validator,
+)
 
 VND_MAX: Final = 1_000_000_000_000
 
@@ -41,10 +50,34 @@ Vnd = Annotated[int, Field(ge=0, le=VND_MAX)]
 DisplayName = Annotated[str, Field(min_length=1, max_length=40)]
 
 
+def nfc_deep(value: object) -> object:
+    """Unicode NFC for every string in a parsed JSON value.
+
+    Vietnamese can arrive decomposed (NFD: Unikey "Unicode tổ hợp", some macOS/iOS input), e.g.
+    "ễ" as e + U+0302 + U+0303. Without this, two names that look identical compare unequal, sort
+    apart and use more of a length limit (UAX #15, https://unicode.org/reports/tr15/). Runs before
+    field validation, so limits count composed characters. Passwords are NFKC'd later anyway, and
+    NFKC(NFC(x)) = NFKC(x).
+    """
+    if isinstance(value, str):
+        return unicodedata.normalize("NFC", value)
+    if isinstance(value, dict):
+        return {k: nfc_deep(v) for k, v in cast("dict[object, object]", value).items()}
+    if isinstance(value, list):
+        return [nfc_deep(v) for v in cast("list[object]", value)]
+    return value
+
+
 class RequestModel(BaseModel):
-    """Inbound bodies: unknown keys rejected (``additionalProperties: false``), strict types."""
+    """Inbound bodies: unknown keys rejected (``additionalProperties: false``), strict types,
+    every string NFC-normalised (``nfc_deep``)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _nfc(cls, data: object) -> object:
+        return nfc_deep(data)
 
 
 class ResponseModel(BaseModel):
