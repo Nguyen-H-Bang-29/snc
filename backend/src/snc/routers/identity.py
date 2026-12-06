@@ -10,7 +10,16 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from snc import impersonation, invites, otp, password_auth, password_reset, tree
+from snc import (
+    impersonation,
+    invites,
+    otp,
+    password_auth,
+    password_reset,
+    pay_methods,
+    qrimage,
+    tree,
+)
 from snc.auth import (
     CurrentUser,
     Principal,
@@ -70,6 +79,19 @@ def _me_view(user: User, me: Principal) -> Me:
         user,
         None if by is None else UserRef(id=by.user_id, display_name=by.display_name, active=True),
     )
+
+
+async def _read_capped(request: Request, limit: int) -> bytes:
+    """Read a raw body; 413 as soon as it passes ``limit`` (buffers at most limit + 1 chunk)."""
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > limit:
+        raise ApiError(413, "payload_too_large")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > limit:
+            raise ApiError(413, "payload_too_large")
+    return bytes(buf)
 
 
 def _failures(request: Request) -> SlidingWindow:
@@ -219,7 +241,7 @@ async def get_me(me: CurrentUser, db: DbSession) -> Me:
 async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     if "bank" in body.model_fields_set:
         impersonation.forbid(me)  # SPEC §4: never redirect a member's payments
-        not_implemented()  # NEXT_ITERATION: bank fields land with bills (needs the BIN list)
+        await pay_methods.set_bank(db, me.user_id, body.bank)
     user = await _me(db, me)
     if body.display_name is not None:
         user.display_name = body.display_name
@@ -258,9 +280,11 @@ async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession, reques
     },
 )
 async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
-    """Raw image body; the content-type guard already admitted only image/png|jpeg (SPEC §6)."""
+    """Raw image body; the content-type guard already admitted only image/png|jpeg (SPEC §6).
+    The type that counts is the one the bytes say (SPEC §4 *Static QR*)."""
     impersonation.forbid(me)
-    not_implemented()
+    raw = await _read_capped(request, qrimage.MAX_BYTES)
+    return _me_view(await pay_methods.put_qr(db, me.user_id, raw), me)
 
 
 @router.delete(
@@ -272,7 +296,7 @@ async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
 )
 async def delete_pay_qr(me: CurrentUser, db: DbSession) -> None:
     impersonation.forbid(me)
-    not_implemented()
+    await pay_methods.delete_qr(db, me.user_id)
 
 
 # ---------------------------------------------------------------- invites
@@ -373,7 +397,12 @@ async def uncut_user(id: UUID, me: CurrentUser, db: DbSession) -> None:
 
 @router.get("/users/{id}/pay-qr", tags=["users"], operation_id="getPayQr", response_class=Response)
 async def get_pay_qr(id: UUID, me: CurrentUser, db: DbSession) -> Response:
-    not_implemented()
+    data, mime = await pay_methods.get_qr(db, id)
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"},
+    )
 
 
 @router.post(

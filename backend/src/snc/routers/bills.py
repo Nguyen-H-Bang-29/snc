@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
-from snc import balances
+from snc import balances, banks
 from snc.auth import CurrentUser
 from snc.db import DbSession
 from snc.routers._common import Cursor, Limit, not_implemented
@@ -124,5 +124,10 @@ async def get_balances(me: CurrentUser, db: DbSession) -> Balances:
 
 
 @router.get("/banks", tags=["reference"], operation_id="listBanks")
-async def list_banks(me: CurrentUser) -> list[Bank]:
-    not_implemented()
+async def list_banks(me: CurrentUser, response: Response) -> list[Bank]:
+    # Static per deploy; private because the route needs a session.
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return [
+        Bank(bin=b.bin, code=b.code, short_name=b.short_name, name=b.name)
+        for b in banks.all_banks()
+    ]

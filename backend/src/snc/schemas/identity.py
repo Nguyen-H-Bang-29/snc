@@ -5,11 +5,19 @@ from __future__ import annotations
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, EmailStr, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
-from snc import passwords
+from snc import banks, passwords
 from snc.models import InvitePlacement, User
 from snc.schemas.common import DisplayName, RequestModel, ResponseModel, Timestamp, UserRef
+from snc.textfold import ascii_upper
 from snc.tree import NodeView
 
 Email = Annotated[EmailStr, Field(max_length=254)]
@@ -127,6 +135,19 @@ class MePatch(RequestModel):
 
     display_name: DisplayName | None = None
     bank: BankAccount | None = None
+
+    @field_validator("bank")
+    @classmethod
+    def _known_bank(cls, bank: BankAccount | None) -> BankAccount | None:
+        """BIN must be in the /banks snapshot; the name is stored as banks print it (A7)."""
+        if bank is None:
+            return None
+        if bank.bin not in banks.by_bin():
+            raise ValueError("bin is not in the bank list (GET /banks)")
+        name = ascii_upper(bank.account_name)
+        if not name:
+            raise ValueError("account_name has no letters or digits")
+        return bank.model_copy(update={"account_name": name})
 
     @model_validator(mode="after")
     def _check(self) -> Self:
