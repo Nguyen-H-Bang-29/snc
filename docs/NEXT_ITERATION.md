@@ -79,8 +79,9 @@ Read SPEC §4 *VietQR*, *Bill numbers*, *Static QR* on main before starting.
 
 ## Decisions
 
-- D5 Off-Fly backup: **Google Drive** (Bang asked for Google Sheets; a dump is a file, see below). Pending: OAuth
-  client + refresh token with `drive.file` scope, set as Fly secrets on a scheduled backup Machine.
+- D5 Off-Fly backup: **Google Drive**, done 2026-12-06: daily `pg_dump` overwrites one Drive file shared with a
+  service account (OAuth publishing needed brand verification, so no OAuth); Drive revisions give ~30 days;
+  restore drill passed. See `deploy/README.md`.
 - D6 G1-G4 adopted as SPEC v0.13.
 
 ## Done when

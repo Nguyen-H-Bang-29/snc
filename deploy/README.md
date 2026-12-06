@@ -44,6 +44,16 @@ First deploy only: `fly ssh console -a snc-sarl -C 'python -m snc.admin create-r
 ## Operations
 
 - Logs: `fly logs -a snc-sarl`. DB shell: `fly ssh console -a snc-sarl-db -C 'psql -U snc snc'`.
-- Backups: daily volume snapshots, 14 days (`fly volumes snapshots list <vol> -a snc-sarl-db`).
-  Nightly `pg_dump` off Fly: destination still open (NEXT_ITERATION.md).
+- Backups, two layers:
+  - Fly volume snapshots, daily, 14 days (`fly volumes snapshots list <vol> -a snc-sarl-db`).
+  - Off Fly: app `snc-sarl-backup`, machine `backup-daily` (`--schedule daily`, `deploy/backup/`) runs
+    `pg_dump -Fc` as the read-only role `snc_backup` (`pg_read_all_data`) and overwrites one Google Drive file,
+    `snc-backup.dump`, owned by Bang and shared (Editor) with service account `snc-bak@sport-n-culture`. Drive
+    keeps ~30 days of revisions; the file description holds the timestamp and sha256. Secrets:
+    `PGPASSWORD`, `GDRIVE_SA_JSON_B64`, `GDRIVE_FILE_ID`. Logs: `fly logs -a snc-sarl-backup` (look for
+    `backup ok`). Nothing alerts on failure: check the file's "Last modified" now and then.
+  - Restore: Drive → file → Manage versions → download one, then
+    `pg_restore --no-owner --no-privileges -d <empty db> <file>`. Drill done 2026-12-06 (counts matched prod).
+  - Update the job: `cd deploy/backup && fly machine run . --dockerfile Dockerfile -a snc-sarl-backup ...`
+    with the same `--schedule daily` flags and env, then destroy the old machine.
 - Local image check: build the context above with `docker build -f deploy/Dockerfile .`.
