@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.12** (2026-12-06: managers can impersonate members they manage (A10), with banner, audit and a 1 h cap;
+Status: **draft v0.13** (2026-12-06: bills groundwork: VietQR memo rule, image decode limits, bank snapshot source,
+bill numbering;
+v0.12: managers can impersonate members they manage (A10), with banner, audit and a 1 h cap;
 v0.11: hosting on Fly.io at `https://snc.sarl`, self-run Postgres; per-IP limit numbers and
 client-IP source; Google sign-in optional and off this iteration;
 v0.10: OTP mail sent in the background; 503 only while the relay is known down;
@@ -193,10 +195,20 @@ Allowed actors: the debtor and the creditor. Bill is *settled* when all shares a
 **VietQR.** Server generates the EMVCo MPM payload (EMVCo QRCPS-MPM v1.1; NAPAS VietQR profile):
 tag 38 with GUID `A000000727`, BIN + account, service `QRIBFTTA`; currency 704; amount; country VN;
 62.08 purpose = ASCII memo `SNC B<bill_no> <name-ascii>` (≤ 25 chars); tag 63 CRC-16/CCITT-FALSE.
-Frontend renders the payload string as a QR. Bank list is a static JSON snapshot in the repo.
+`<name-ascii>` is the **debtor's** display name folded to ASCII: Unicode NFD, drop combining marks, `đ/Đ` → `d/D`,
+upper-case, every run of non-`[A-Z0-9]` → one space, trimmed, then cut so the whole memo is ≤ 25 chars (no
+trailing space). The image method shows the same memo for copying.
+Frontend renders the payload string as a QR. Bank list is a static JSON snapshot in the repo, taken from
+`https://api.vietqr.io/v2/banks` keeping only `transferSupported = 1`, mapped `bin`/`code`/`shortName`/`name` →
+`Bank.bin`/`code`/`short_name`/`name`; refreshed by hand, snapshot date recorded with it.
+
+**Bill numbers.** `bills.no` is one global sequence, gaps allowed (e.g. a failed insert); a voided bill keeps its
+number and numbers are never reused.
 
 **Static QR.** A member may upload one QR image (`image/png` or `image/jpeg`, ≤ 1 MiB, type checked by magic
-bytes, never by name). The server re-encodes it to strip metadata (EXIF location etc.) and serves it with its
+bytes, never by name; at most 4096 × 4096 px, checked from the header before full decode, else 422, as a
+decompression-bomb guard). The server re-encodes it (PNG → PNG keeping alpha, JPEG → JPEG quality 90) to strip
+metadata (EXIF location etc.) and serves it with its
 own content type and `X-Content-Type-Options: nosniff`. **Payment method resolution** per share: creditor has a
 bank account → `vietqr`; else has an image → `image` (same memo, shown for copying; amount shown for typing).
 **Invariant:** the creditor of every open bill has a payment method. `POST /bills` returns 409
