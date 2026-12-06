@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.17** (2026-12-06: a static QR upload must contain a readable QR code (else 422
+Status: **draft v0.18** (2026-12-06: one deployment can hold several separate invite trees ("groups"), an
+operator-only notion that members never see; every operation stays inside the caller's tree;
+v0.17: a static QR upload must contain a readable QR code (else 422
 `qr_not_found`); the server keeps only the QR, straightened and cropped;
 v0.16: static QR images live in object storage (Cloudflare R2) and are served from
 the media origin `https://img.snc.sarl` through Cloudflare's cache at unguessable URLs; `Me.pay_qr_url` replaces
@@ -22,7 +24,8 @@ This file and `docs/openapi.yaml` are the contract between the `backend` and `fr
 
 ## 1. Product
 
-Private, mobile-browser-first web app for a circle of ~40 people. Two features at launch:
+Private, mobile-browser-first web app for a circle of ~40 people. One deployment can host several such circles
+without them knowing about each other (§4 Groups); to a member there is only their own. Two features at launch:
 
 1. **Gatherings** — schedule events (badminton first, generic by design), RSVP in one tap.
 2. **Bills** — split a cost, each debtor pays the creditor directly via VietQR (or the creditor's own QR image), track payment status with history.
@@ -52,7 +55,8 @@ details, sign-out) live in **Me**.
 
 ## 2. Actors
 
-- **Root** — owner, top of the invite tree; manages every other node.
+- **Operator** — runs the deployment from the command line; the only one who knows there can be several groups.
+- **Root** — owner, top of an invite tree; manages every other node of it.
 - **Member** — joined via invite; active iff no ancestor (inclusive) is revoked; manages their strict subtree
   (cut/uncut, `can_invite`).
 - **Cut member** — cannot log in; still appears by name in history; their bill shares stay open.
@@ -118,6 +122,21 @@ details, sign-out) live in **Me**.
 `active(u) ⇔ ¬∃a: a.path @> u.path ∧ a.revoked_at IS NOT NULL`. Cut = set `revoked_at` on one node
 and delete sessions of its subtree (`path <@ node.path`). Subtree queries use a GiST index on `path`.
 Root cannot be cut.
+
+**Groups (operator-only).** A deployment may hold several invite trees, each started by the operator with
+`python -m snc.admin create-root EMAIL NAME` (allowed any time, not only on a fresh database). A **group** is
+simply one root's tree: the users whose `path` starts with that root's label (`subpath(path, 0, 1)`). There is no
+groups table, column or name, and nothing in the API or UI mentions groups; `python -m snc.admin list-groups`
+shows the operator each root with its member count. **Isolation:** every operation sees only the caller's group:
+users by `path`, events by their host's, bills by their creditor's (RSVPs, shares and log rows by their event or
+bill). Listings (`getTree`, `listUsers`, `listEvents`, `listBills`, `getBalances`, `listInvites`) are filtered,
+and an id from another group, in a path or in a body (bill participants, `event_id`), gets exactly the response
+of an unknown id: 404 `not_found`, or 422 in a body. The tree rules need no extra check (ancestry never crosses
+groups; "root" means the caller's root). A person belongs to one group: email is unique per deployment, and an
+existing user who verifies an OTP with another group's invite is signed in to their own group, the invite
+staying unredeemed. **Accepted leaks**, which reveal only that *some* account or bill exists elsewhere: password
+signup with an address used in another group gets 409 `email_taken`; `bills.no` stays one global sequence, so a
+group's bill numbers skip those used by others (gaps were already allowed).
 
 **Manage rule.** `manages(c, t) ⇔ active(c) ∧ c.path @> t.path ∧ c ≠ t` (strict ancestor; root manages
 everyone else). Required for cut, uncut and `can_invite` changes. Nobody manages themselves, an ancestor or a
@@ -340,5 +359,7 @@ preflight, which fails without CORS: the same defence holds.
 ## 8. Out of scope (v1)
 
 Netting, bank-webhook reconciliation, push/email notifications (besides OTP), recurring series,
-multi-currency, i18n, guest accounts, invite quotas. Deferred to a later iteration: event end time /
+multi-currency, i18n, guest accounts, invite quotas, groups visible in the app (names, switching, membership in
+more than one), Postgres row-level security for groups (isolation is enforced in the API and proven by a
+cross-group test per operation that takes an id). Deferred to a later iteration: event end time /
 duration, RSVP cutoff and the `late_leave` flag (B6).

@@ -14,6 +14,17 @@ Rules
 
 ## Open
 
+### F10 · backend · groups: isolation by tree, create-root any time (SPEC v0.18 §4 Groups) (2026-12-06)
+- **From** main · **Owner** backend
+- **Contract** SPEC v0.18 §4 *Groups*, §2, §8; openapi 0.18.0 Conventions. No schema change, no migration.
+- **Expected**
+  - Group of a user = `subpath(path, 0, 1)`. Scope every listing and id lookup to the caller's group (users by
+    `path <@`, events via the host, bills via the creditor); a foreign id behaves exactly like an unknown one.
+  - Isolation test matrix: a member of a second tree against the first tree's ids, for every operation that
+    takes one.
+  - `snc.admin create-root` drops its fresh-database check; add `list-groups` (root, email, member count).
+- **Frontend** Nothing to do: no field or copy changes.
+
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
 - **Done** (by the backend session, with Bang's temporary token, 2026-12-06)
