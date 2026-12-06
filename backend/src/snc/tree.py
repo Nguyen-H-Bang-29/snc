@@ -21,6 +21,7 @@ from sqlalchemy import ColumnElement, delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from snc import isolation
 from snc.errors import ApiError
 from snc.models import Session, User
 
@@ -85,8 +86,8 @@ class NodeView:
 async def tree_nodes(
     db: AsyncSession, caller: Caller, *, only: UUID | None = None
 ) -> list[NodeView]:
-    """Every node in DFS order (ltree's btree order sorts each subtree contiguously after its
-    root), or just ``only``. Emails are visible to root only."""
+    """Every node of the caller's tree in DFS order (ltree's btree order sorts each subtree
+    contiguously after its root), or just ``only``. Emails are visible to root only."""
     inviter = aliased(User)
     stmt = (
         select(
@@ -99,6 +100,7 @@ async def tree_nodes(
         .outerjoin(inviter, inviter.id == User.invited_by)
         .order_by(User.path)
     )
+    stmt = stmt.where(isolation.users_in(caller))
     if only is not None:
         stmt = stmt.where(User.id == only)
     rows = (await db.execute(stmt)).all()
@@ -120,11 +122,10 @@ async def tree_nodes(
 async def managed_target(
     db: AsyncSession, caller: Caller, target_id: UUID, *, cutting: bool = False
 ) -> User:
-    """Load ``target_id`` and enforce the manage rule. Order: 404, then (for cut) root 409,
-    then 403, so "root cannot be cut" is reported as such even to a non-manager."""
-    target = await db.get(User, target_id)
-    if target is None:
-        raise ApiError(404, "not_found")
+    """Load ``target_id`` and enforce the manage rule. Order: 404 (also for another group), then
+    (for cut) root 409, then 403, so "root cannot be cut" is reported as such even to a
+    non-manager of the same tree."""
+    target = await isolation.user(db, caller, target_id)
     if cutting and target.parent_id is None:
         raise ApiError(409, "cannot_cut_root")
     if not manages(caller, target.path):

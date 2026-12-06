@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from snc import (
     impersonation,
     invites,
+    isolation,
     otp,
     password_auth,
     password_reset,
@@ -499,7 +500,7 @@ async def list_my_impersonations(me: CurrentUser, db: DbSession) -> list[Imperso
 async def list_users(me: CurrentUser, db: DbSession) -> list[UserRef]:
     rows = await db.execute(
         select(User.id, User.display_name)
-        .where(active_clause(User))
+        .where(active_clause(User), isolation.users_in(me))
         .order_by(User.display_name.collate(VI_COLLATION), User.id)
     )
     return [UserRef(id=uid, display_name=name, active=True) for uid, name in rows]

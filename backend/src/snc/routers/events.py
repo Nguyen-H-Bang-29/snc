@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from snc import events, ics
+from snc import events, ics, isolation
 from snc.auth import CurrentUser
 from snc.db import DbSession
 from snc.routers._common import AppSettings, Cursor, Limit
@@ -120,7 +120,7 @@ async def create_event(
 
 @router.get("/events/{id}", operation_id="getEvent")
 async def get_event(id: UUID, me: CurrentUser, db: DbSession) -> Event:
-    return _event(await events.view(db, await events.get(db, id), me))
+    return _event(await events.view(db, await isolation.event(db, me, id), me))
 
 
 @router.patch("/events/{id}", operation_id="updateEvent")
@@ -165,7 +165,7 @@ async def repeat_event(
 async def get_event_ics(
     id: UUID, me: CurrentUser, db: DbSession, settings: AppSettings
 ) -> Response:
-    event = await events.get(db, id)
+    event = await isolation.event(db, me, id)
     base = settings.public_base_url.rstrip("/")
     body = ics.render(
         event,

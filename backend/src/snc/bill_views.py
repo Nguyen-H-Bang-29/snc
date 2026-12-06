@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from snc import isolation
 from snc.errors import ApiError
 from snc.models import Bill, BillLog, BillShare, Event, User
 from snc.schemas.bills import (
@@ -30,16 +31,6 @@ from snc.schemas.bills import (
 )
 from snc.schemas.common import UserRef
 from snc.tree import active_clause
-
-
-async def load(db: AsyncSession, bill_id: UUID, *, lock: bool = False) -> Bill:
-    stmt = select(Bill).where(Bill.id == bill_id)
-    if lock:
-        stmt = stmt.with_for_update()
-    bill = (await db.execute(stmt)).scalar_one_or_none()
-    if bill is None:
-        raise ApiError(404, "not_found")
-    return bill
 
 
 async def shares_of(db: AsyncSession, bill_ids: Sequence[UUID]) -> list[BillShare]:
@@ -154,17 +145,23 @@ async def view(db: AsyncSession, bill: Bill, caller_id: UUID) -> BillOut:
 
 
 async def list_page(
-    db: AsyncSession, caller_id: UUID, *, include_settled: bool, cursor: str | None, limit: int
+    db: AsyncSession,
+    caller: isolation.Caller,
+    *,
+    include_settled: bool,
+    cursor: str | None,
+    limit: int,
 ) -> tuple[list[BillSummary], str | None]:
     """C8: bills where I'm creditor or debtor, newest first.
 
     Keyset on ``bills.no``: one global identity sequence, so it is creation order (``created_at``
     is the transaction start and can tie). The cursor is the last ``no`` seen, base64url."""
+    caller_id = caller.user_id
     mine = or_(
         Bill.creditor_id == caller_id,
         exists().where(BillShare.bill_id == Bill.id, BillShare.debtor_id == caller_id),
     )
-    stmt = select(Bill).where(mine)
+    stmt = select(Bill).where(mine, isolation.bills_in(caller))
     if not include_settled:
         unpaid = exists().where(
             BillShare.bill_id == Bill.id,
