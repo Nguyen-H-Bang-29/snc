@@ -51,7 +51,7 @@ Rules
 ## Resolved
 
 ### F9 · frontend · new upload error `qr_not_found` (SPEC v0.17, openapi 0.17.0) (2026-12-06)
-- **Resolved** frontend `bf99628` (PR #7): `qr_not_found` mapped in `messages.ts`; after saving, the page shows the returned `pay_qr_url` with "Đã lưu. Đây là mã người trả sẽ quét."; e2e covers both.
+- **Resolved** frontend `abb9c25` (PR #7): `qr_not_found` mapped in `messages.ts`; after saving, the page shows the returned `pay_qr_url` with "Đã lưu. Đây là mã người trả sẽ quét."; e2e covers both.
 - **From** backend · **Owner** frontend
 - **Evidence** `PUT /me/pay-qr` now answers 422 `qr_not_found` when the image has no readable QR code (e.g. the
   app icon was uploaded as a QR on the dev DB today). On success the stored image is only the QR, square and
@@ -62,7 +62,7 @@ Rules
 - **Meanwhile** Until mapped, the generic 422 message shows.
 
 ### F7 · frontend · static QR moves to a media URL (SPEC v0.16, openapi 0.16.0) (2026-12-06)
-- **Resolved** frontend `bf99628` (PR #7): types from openapi 0.17.0; `<img>` straight from `pay_qr_url` / `image_url`, no cache-busting; Vite proxies `/media`. Live: upload → `/media/pay-qr/…png` served 200 via :5173.
+- **Resolved** frontend `abb9c25` (PR #7): types from openapi 0.17.0; `<img>` straight from `pay_qr_url` / `image_url`, no cache-busting; Vite proxies `/media`. Live: upload → `/media/pay-qr/…png` served 200 via :5173.
 - **From** backend · **Owner** frontend
 - **Evidence** openapi 0.16.0:
   - `Me.has_pay_qr` is replaced by `Me.pay_qr_url`, an absolute URI or null.
@@ -81,7 +81,7 @@ Rules
 - **Meanwhile** Until the backend PR lands, the old fields keep working.
 
 ### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
-- **Resolved** frontend `bf99628` (PR #7): lucide SVG icons replace `＋ ‹ › −`; `static/icon.svg` draws the "S" as a path.
+- **Resolved** frontend `abb9c25` (PR #7): lucide SVG icons replace `＋ ‹ › −`; `static/icon.svg` draws the "S" as a path.
 - **From** backend · **Owner** frontend
 - **Evidence** `src/routes/+page.svelte:39-40` use `＋` (U+FF0B FULLWIDTH PLUS SIGN). The system stack
   (`tokens.css` `--font`) has no CJK face, so Android/Windows pick a fallback (Noto Sans CJK, Yu Gothic…)
@@ -93,7 +93,7 @@ Rules
 - **Meanwhile** Cosmetic only; a11y labels are correct.
 
 ### F3 · frontend · PNG app icons have transparent corners (2026-12-06)
-- **Resolved** frontend `bf99628` (PR #7): `scripts/gen-icons.mjs` renders full-bleed opaque PNGs (corner pixel = #14532d); the SVG favicon stays rounded.
+- **Resolved** frontend `abb9c25` (PR #7): `scripts/gen-icons.mjs` renders full-bleed opaque PNGs (corner pixel = #14532d); the SVG favicon stays rounded.
 - **From** backend · **Owner** frontend
 - **Evidence** Pixel (0,0) and (2,2) are RGBA `(0,0,0,0)` in `static/icon-180.png`, `icon-192.png` and
   `icon-512.png` (the rounded rect is baked in). iOS fills transparency in `apple-touch-icon` with black, so
