@@ -189,3 +189,23 @@ class TestSharePayment:
                     "image_url": image_url,
                 }
             )
+
+
+# ---------------------------------------------------------------- python mode (FastAPI's path)
+def test_request_models_accept_json_strings_in_python_mode() -> None:
+    """FastAPI hands RequestModel the parsed dict, not the JSON text: strict datetime/UUID
+    fields must still accept their ISO string forms."""
+    event = EventCreate.model_validate(
+        {"title": "T", "starts_at": "2026-12-06T19:00:00+07:00", "location": "L"}
+    )
+    bill = BillDraft.model_validate(
+        {
+            "title": "B",
+            "total_vnd": 100_000,
+            "event_id": "00000000-0000-0000-0000-000000000001",
+            "split": "equal",
+            "participants": [{"user_id": "00000000-0000-0000-0000-000000000002"}],
+        }
+    )
+    assert event.starts_at.utcoffset() is not None
+    assert str(bill.participants[0].user_id).endswith("0002")

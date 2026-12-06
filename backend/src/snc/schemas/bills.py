@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from snc.schemas.common import RequestModel, ResponseModel, Timestamp, UserRef, Vnd
+from snc.schemas.common import RequestModel, ResponseModel, Timestamp, UserRef, Vnd, WireUuid
 
 SplitMode = Literal["equal", "exact"]
 ShareStatus = Literal["unpaid", "paid"]
@@ -19,7 +19,7 @@ BillLogKind = Literal["created", "edited", "voided", "share_paid", "share_unpaid
 
 
 class Participant(RequestModel):
-    user_id: UUID
+    user_id: WireUuid
     units: Annotated[int, Field(ge=1, le=100)] = 1
     amount_vnd: Vnd | None = None
 
@@ -31,7 +31,7 @@ class BillDraft(RequestModel):
 
     title: Annotated[str, Field(min_length=1, max_length=100)]
     total_vnd: Annotated[Vnd, Field(ge=1)]
-    event_id: UUID | None = None
+    event_id: WireUuid | None = None
     split: SplitMode
     participants: Annotated[list[Participant], Field(min_length=1, max_length=100)]
 
