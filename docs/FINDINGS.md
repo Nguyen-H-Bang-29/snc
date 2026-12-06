@@ -14,25 +14,6 @@ Rules
 
 ## Open
 
-### F5 · main/contract · weekly copies need a series reference for batch edit (2026-12-06)
-- **From** backend (asked by the user) · **Owner** main, then backend + frontend
-- **Problem** B1 `repeat_weeks` and B2 `repeatEvent` create independent copies (SPEC §3 B1: "no series").
-  Moving the weekly badminton from 19:00 to 19:30, changing the court or cancelling the rest of the
-  run means editing every copy by hand (seed data: 5 badminton copies).
-- **Proposal** (needs a SPEC/openapi change on `main`; not started, `main` is mid-edit):
-  - `events.series_id uuid null`. Copies made by `repeat_weeks` share a new series id; `repeatEvent` puts
-    the copy in the source's series (giving the source one if it has none). Existing copies stay
-    `null`: they can't be told apart from look-alike one-offs reliably.
-  - `Event.series_id: Uuid | null`, so the UI knows when to ask about scope.
-  - `updateEvent` and `cancelEvent` take `?scope=this|following` (default `this`). `following` = this event and
-    every later, not-cancelled event in the series **hosted by the caller** (a repeat by someone else is
-    theirs to edit). Fields apply to each; `starts_at` applies as the **shift** from this event's old
-    time, so dates keep their weekly spacing. Capacity follows B4 per event (raise promotes, lower
-    never demotes). Response unchanged (this event); the client refetches lists.
-  - No "all, including past": past occurrences are history.
-- **For frontend** When `series_id` is set, Edit and Cancel open a sheet: "Chỉ buổi này" / "Buổi này và
-  các buổi sau" (default the first). Nothing to build until the contract lands; this is the heads-up.
-
 ### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
 - **From** backend · **Owner** frontend
 - **Evidence** `src/routes/+page.svelte:39-40` use `＋` (U+FF0B FULLWIDTH PLUS SIGN). The system stack
@@ -57,6 +38,26 @@ Rules
 
 
 ## Resolved
+
+### F5 · main/contract · weekly copies need a series reference for batch edit (2026-12-06)
+- **Resolved** SPEC v0.14 §4 *Series* (contract); backend implementation follows. **Frontend**: Edit/Cancel scope sheet (B9).
+- **From** backend (asked by the user) · **Owner** main, then backend + frontend
+- **Problem** B1 `repeat_weeks` and B2 `repeatEvent` create independent copies (SPEC §3 B1: "no series").
+  Moving the weekly badminton from 19:00 to 19:30, changing the court or cancelling the rest of the
+  run means editing every copy by hand (seed data: 5 badminton copies).
+- **Proposal** (needs a SPEC/openapi change on `main`; not started, `main` is mid-edit):
+  - `events.series_id uuid null`. Copies made by `repeat_weeks` share a new series id; `repeatEvent` puts
+    the copy in the source's series (giving the source one if it has none). Existing copies stay
+    `null`: they can't be told apart from look-alike one-offs reliably.
+  - `Event.series_id: Uuid | null`, so the UI knows when to ask about scope.
+  - `updateEvent` and `cancelEvent` take `?scope=this|following` (default `this`). `following` = this event and
+    every later, not-cancelled event in the series **hosted by the caller** (a repeat by someone else is
+    theirs to edit). Fields apply to each; `starts_at` applies as the **shift** from this event's old
+    time, so dates keep their weekly spacing. Capacity follows B4 per event (raise promotes, lower
+    never demotes). Response unchanged (this event); the client refetches lists.
+  - No "all, including past": past occurrences are history.
+- **For frontend** When `series_id` is set, Edit and Cancel open a sheet: "Chỉ buổi này" / "Buổi này và
+  các buổi sau" (default the first). Nothing to build until the contract lands; this is the heads-up.
 
 ### F1 · backend · `my_rsvp` returns the left row instead of null (2026-12-06)
 - **Resolved** backend commit `fix: a left RSVP reads as no RSVP in my_rsvp (FINDINGS F1)`: `view()` and the listing skip `left` rows; the test now

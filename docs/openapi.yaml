@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.13.0
+  version: 0.14.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -711,10 +711,17 @@ paths:
     patch:
       tags: [events]
       operationId: updateEvent
-      summary: Edit an event. Host only.
+      summary: Edit an event, or it and the rest of its series. Host only.
       description: |
         Raising or clearing capacity triggers waitlist promotion. Lowering it below the current going
-        units does not demote anyone; it only blocks new joins until there is room.
+        units does not demote anyone; it only blocks new joins until there is room. With
+        scope=following, starts_at applies as a shift to every affected event; the response is this event.
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: 'this (default) or following: this event and the later, non-cancelled events of its series hosted by the caller (SPEC §4 Series).'
+          schema: { type: string, enum: [this, following], default: this }
       requestBody:
         required: true
         content:
@@ -739,8 +746,14 @@ paths:
       tags: [events]
       operationId: cancelEvent
       summary: Cancel (stays visible, marked). Host only. Idempotent.
+      description: With scope=following also cancels the later events of its series hosted by the caller.
       parameters:
         - $ref: '#/components/parameters/Id'
+        - name: scope
+          in: query
+          required: false
+          description: 'this (default) or following (SPEC §4 Series).'
+          schema: { type: string, enum: [this, following], default: this }
       responses:
         '200':
           description: Cancelled event.
@@ -756,7 +769,7 @@ paths:
     post:
       tags: [events]
       operationId: repeatEvent
-      summary: Duplicate shifted by +7 days with an empty roster; the caller becomes host.
+      summary: Duplicate shifted by +7 days with an empty roster; the caller becomes host; joins the source's series.
       description: All timestamps shift by 7 days, keeping local wall-clock time (Asia/Ho_Chi_Minh has no DST).
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1529,7 +1542,7 @@ components:
     EventSummary:
       type: object
       required: [id, host, title, activity, starts_at, location, capacity, going_units,
-                 waitlist_count, cancelled_at, my_rsvp]
+                 waitlist_count, cancelled_at, my_rsvp, series_id]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         host: { $ref: '#/components/schemas/UserRef' }
@@ -1540,6 +1553,11 @@ components:
         capacity:
           oneOf:
             - { type: integer }
+            - type: 'null'
+        series_id:
+          description: 'Weekly series this event belongs to (SPEC §4 Series); null for a one-off.'
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
             - type: 'null'
         going_units: { type: integer, minimum: 0 }
         waitlist_count: { type: integer, minimum: 0, description: Waitlisted RSVPs (not units). }

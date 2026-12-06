@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.13** (2026-12-06: bills groundwork: VietQR memo rule, image decode limits, bank snapshot source,
+Status: **draft v0.14** (2026-12-06: weekly copies form a series; edit/cancel "this" or "this and following";
+v0.13: bills groundwork: VietQR memo rule, image decode limits, bank snapshot source,
 bill numbering;
 v0.12: managers can impersonate members they manage (A10), with banner, audit and a 1 h cap;
 v0.11: hosting on Fly.io at `https://snc.sarl`, self-run Postgres; per-IP limit numbers and
@@ -73,9 +74,9 @@ details, sign-out) live in **Me**.
 ### B. Gatherings
 - **B1** Host creates an event: title, date + start time, location; optional capacity, activity (free text,
   default "Cầu lông") and notes, and "repeat weekly" for 4 / 8 / 12 weeks, which creates that many
-  independent copies, each +7 days (no series: each copy is edited or cancelled on its own). *1 form, fits one
+  copies, each +7 days, linked as one **series** (§4 Series). *1 form, fits one
   phone screen.*
-- **B2** "Repeat" duplicates an event shifted +7 days, RSVPs empty. *1 tap.*
+- **B2** "Repeat" duplicates an event shifted +7 days, RSVPs empty; the copy joins the source's series. *1 tap.*
 - **B3** Member taps **Join** / **Leave**. *1 tap.* Join is the only RSVP action: no maybe/decline, no confirm dialog.
 - **B4** If your units (1 + guests) don't fit the remaining capacity, Join puts you on the waitlist.
   Any leave (or capacity increase) promotes waitlisted entries in join order, **skipping entries that
@@ -84,7 +85,8 @@ details, sign-out) live in **Me**.
 - **B6** *(Deferred: RSVP cutoff and late-leave flag, see §8.)*
 - **B7** Share button produces text with link, time, place, roster, open spots.
 - **B8** Download `.ics` for an event (DTSTART only; no end time this iteration).
-- **B9** Host edits or cancels an event; cancelled events stay visible, marked.
+- **B9** Host edits or cancels an event; cancelled events stay visible, marked. In a series, Edit and Cancel
+  first ask **Chỉ buổi này** (default) / **Buổi này và các buổi sau**. *+1 tap.*
 - **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests;
   the host is the creditor.
 
@@ -181,6 +183,16 @@ The creditor is a participant only if selected (selected by default; in event pr
 went). If selected, their units count in the split and their share is recorded `paid` from creation;
 if not, the total is split among the other participants only.
 
+**Series.** `events.series_id` (uuid, null for one-off events) links weekly copies. `createEvent` with
+`repeat_weeks` gives all copies one new series id; `repeatEvent` puts the copy in the source's series, giving
+the source a new one first if it has none. Events created before v0.14 stay unlinked. `updateEvent` and
+`cancelEvent` take `scope = this | following` (default `this`). `following` = this event plus every event of
+the same series with a later `starts_at` that is **hosted by the caller** and not cancelled (a repeat made by
+someone else is theirs). The patch applies to each, except `starts_at`, which applies as the **shift** from this
+event's old start, so the weekly spacing is kept; capacity changes follow B4 per event. All or nothing, in one
+transaction; the response is this event. On an event without a series, `following` is the same as `this`.
+Past occurrences are never touched by `following` unless this event itself is past.
+
 **RSVP.** One row per (event, user); Join/Leave are the only actions. Leave sets `status = left` and
 `left_at`; the row is kept but not shown in the roster. Re-joining is a fresh join: `joined_at` resets
 (back of the waitlist queue), `guests = 0`, `left_at` cleared. Raising guests while `going` is rejected (409) if the extra units
@@ -233,7 +245,7 @@ sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at, 
 impersonations(id bigserial pk, actor_id fk, target_id fk, started_at, expires_at, ended_at null)
 email_otps(id pk, email citext, code_hash bytea, expires_at, attempts int, consumed_at null, created_at)
 events(id uuid pk, host_id fk, title, activity, starts_at, location, capacity int null,
-       notes, cancelled_at null, created_at, updated_at)
+       notes, series_id uuid null, cancelled_at null, created_at, updated_at)   -- index (series_id, starts_at)
 rsvps(event_id fk, user_id fk, guests int ≥0, status going|waitlist|left, joined_at,
       left_at null, pk(event_id,user_id))
 bills(id uuid pk, no serial unique, title, event_id fk null, creditor_id fk,
