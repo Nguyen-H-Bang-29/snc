@@ -40,7 +40,7 @@
 		type="url"
 		readonly
 		value={url}
-		aria-label="Link"
+		aria-label="Link chia sẻ"
 		onfocus={(e) => e.currentTarget.select()}
 	/>
 	<div class="actions">

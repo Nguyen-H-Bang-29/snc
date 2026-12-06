@@ -83,7 +83,7 @@ test('manager toggles can_invite and creates a reset link', async ({ page }) => 
 		.toEqual({ can_invite: false });
 
 	await page.getByRole('button', { name: 'Tạo link đặt lại mật khẩu' }).click();
-	await expect(page.getByLabel('Link')).toHaveValue('http://localhost/r/tok123');
+	await expect(page.getByLabel('Link chia sẻ')).toHaveValue('http://localhost/r/tok123');
 	await expect(page.getByText(/Chỉ gửi link này cho chính Huy/)).toBeVisible();
 });
 

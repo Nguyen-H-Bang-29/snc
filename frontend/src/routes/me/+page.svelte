@@ -1,10 +1,43 @@
 <script lang="ts">
-	import InviteCreator from '#lib/components/InviteCreator.svelte';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { ApiError, api, unwrap } from '#lib/api/client.js';
+	import { errorMessage } from '#lib/api/messages.js';
+	import DisplayNameForm from '#lib/components/DisplayNameForm.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
+	import PasswordSetForm from '#lib/components/PasswordSetForm.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const me = $derived(data.me);
+
+	let editing = $state<'name' | 'password' | null>(null);
+	let notice = $state<string | null>(null);
+	let signOutError = $state<string | null>(null);
+
+	function toggle(panel: 'name' | 'password'): void {
+		editing = editing === panel ? null : panel;
+		notice = null;
+	}
+
+	async function saved(text: string): Promise<void> {
+		editing = null;
+		notice = text;
+		await invalidateAll();
+	}
+
+	async function signOut(): Promise<void> {
+		signOutError = null;
+		try {
+			await unwrap(api.POST('/auth/logout'));
+		} catch (e: unknown) {
+			// Already signed out (401) is success; anything else means the session may still be live.
+			if (!(e instanceof ApiError && e.status === 401)) {
+				signOutError = errorMessage(e);
+				return;
+			}
+		}
+		await goto('/login', { replaceState: true, invalidateAll: true });
+	}
 </script>
 
 <svelte:head>
@@ -15,26 +48,68 @@
 
 <main>
 	<section class="card profile">
-		<p class="name">{me.display_name}</p>
-		<p class="email">
-			{me.email}
-			{#if !me.email_verified}<span class="tag">chưa xác minh</span>{/if}
-		</p>
-		{#if me.is_root}<p class="tag root">Người đứng đầu</p>{/if}
+		<div class="row">
+			<div>
+				<p class="name">{me.display_name}</p>
+				<p class="email">
+					{me.email}
+					{#if !me.email_verified}<span class="tag">chưa xác minh</span>{/if}
+				</p>
+				{#if me.is_root}<p class="tag root">Người đứng đầu</p>{/if}
+			</div>
+			<button
+				type="button"
+				class="link"
+				aria-expanded={editing === 'name'}
+				onclick={() => toggle('name')}
+			>
+				Đổi tên
+			</button>
+		</div>
+		{#if editing === 'name'}
+			<DisplayNameForm
+				current={me.display_name}
+				submitLabel="Lưu"
+				onsaved={() => saved('Đã đổi tên.')}
+			/>
+		{/if}
+		{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	</section>
 
-	<section class="card" aria-labelledby="invite-heading">
-		<h2 id="invite-heading">Mời thành viên</h2>
-		{#if me.can_invite}
-			<InviteCreator isRoot={me.is_root} />
+	<nav class="card links" aria-label="Thành viên">
+		<a href="/invites">Mời thành viên <span aria-hidden="true">›</span></a>
+		<a href="/tree">Cây thành viên <span aria-hidden="true">›</span></a>
+	</nav>
+
+	<section class="card">
+		<div class="row">
+			<h2>Mật khẩu</h2>
+			<button
+				type="button"
+				class="link"
+				aria-expanded={editing === 'password'}
+				onclick={() => toggle('password')}
+			>
+				{me.has_password ? 'Đổi' : 'Đặt mật khẩu'}
+			</button>
+		</div>
+		{#if editing === 'password'}
+			<PasswordSetForm
+				hasPassword={me.has_password}
+				email={me.email}
+				ondone={() => saved('Đã lưu mật khẩu.')}
+			/>
 		{:else}
-			<p class="muted">Bạn chưa được quyền mời. Người quản lý bạn có thể bật quyền này.</p>
+			<p class="muted">
+				{me.has_password
+					? 'Đã đặt. Bạn có thể đăng nhập bằng email và mật khẩu.'
+					: 'Chưa đặt. Hiện bạn đăng nhập bằng mã qua email.'}
+			</p>
 		{/if}
 	</section>
 
-	<nav class="card links" aria-label="Khác">
-		<a href="/tree">Cây thành viên <span aria-hidden="true">›</span></a>
-	</nav>
+	<button type="button" class="secondary signout" onclick={signOut}>Đăng xuất</button>
+	{#if signOutError}<p class="error" role="alert">{signOutError}</p>{/if}
 </main>
 
 <style>
@@ -46,13 +121,23 @@
 		margin: 0 auto;
 		padding: 0 var(--space-4) calc(var(--space-8) + env(safe-area-inset-bottom));
 	}
+	.row {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: var(--space-3);
+	}
 	h2 {
-		margin: 0 0 var(--space-3);
+		margin: 0;
 		font-size: var(--text-base);
 		font-weight: 800;
+		line-height: var(--tap);
 	}
 	.profile p {
 		margin: 0;
+	}
+	.profile :global(form) {
+		margin-top: var(--space-3);
 	}
 	.name {
 		font-size: var(--text-lg);
@@ -80,6 +165,12 @@
 	.muted {
 		margin: 0;
 		color: var(--c-ink-soft);
+		font-size: var(--text-sm);
+	}
+	.notice {
+		margin-top: var(--space-2) !important;
+		color: var(--c-court);
+		font-weight: 600;
 	}
 	.links {
 		padding: 0 var(--space-4);
@@ -92,8 +183,14 @@
 		font-weight: 600;
 		text-decoration: none;
 	}
+	.links a + a {
+		border-top: 1px solid var(--c-line);
+	}
 	.links span {
 		font-size: var(--text-lg);
 		color: var(--c-muted);
+	}
+	.signout {
+		margin-top: var(--space-4);
 	}
 </style>

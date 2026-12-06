@@ -16,4 +16,5 @@ npm run build         # -> build/ (Caddy: try_files {path} /200.html)
 Layout: `src/lib/api` (typed openapi-fetch client + RFC 9457 errors), `src/lib/{format,calendar,events}.ts`
 (pure helpers, VND as integers, display tz Asia/Ho_Chi_Minh), `src/lib/components`, `src/service-worker`
 (precaches the app shell; never caches `/api`). Imports use `#lib/....js` subpath imports with explicit extensions.
+Env (`src/env.ts`, see `.env.example`): `PUBLIC_GOOGLE_ENABLED` (build-time, default off).
 PWA icons: edit `static/icon.svg`, then `node scripts/gen-icons.mjs`.

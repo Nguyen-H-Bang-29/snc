@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import OtpForm from '#lib/components/OtpForm.svelte';
+	import type { Schemas } from '#lib/api/client.js';
+	import SignInMethods from '#lib/components/SignInMethods.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	// SPEC A2: is_new should lead to a confirm-display-name step (PATCH /me); it's skipped until that
-	// endpoint ships, so new members keep the server-assigned name for now.
-	async function signedIn(): Promise<void> {
-		await goto('/', { replaceState: true, invalidateAll: true });
+	// SPEC A2: a new account confirms its display name next; an existing one goes home.
+	async function signedIn(result: Schemas['LoginResult']): Promise<void> {
+		await goto(result.is_new ? '/welcome' : '/', { replaceState: true, invalidateAll: true });
 	}
 </script>
 
@@ -25,9 +25,9 @@
 		{:else}
 			Bạn được mời tham gia SNC.
 		{/if}
-		Nhập email để nhận mã, đăng nhập lần đầu sẽ tạo tài khoản.
+		Tạo tài khoản bằng mật khẩu hoặc mã gửi qua email.
 	</p>
-	<OtpForm inviteToken={data.token} submitLabel="Tham gia" onsignedin={signedIn} />
+	<SignInMethods inviteToken={data.token} onsignedin={signedIn} />
 </main>
 
 <style>

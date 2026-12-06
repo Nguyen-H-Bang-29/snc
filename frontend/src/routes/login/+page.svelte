@@ -2,9 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { safeNext } from '#lib/auth.js';
-	import OtpForm from '#lib/components/OtpForm.svelte';
+	import SignInMethods from '#lib/components/SignInMethods.svelte';
 
-	// Email OTP (SPEC A3). Password and Google sign-in join here once the backend ships them.
 	async function signedIn(): Promise<void> {
 		await goto(safeNext(page.url.searchParams.get('next')), {
 			replaceState: true,
@@ -19,7 +18,7 @@
 
 <main>
 	<h1>SNC</h1>
-	<OtpForm onsignedin={signedIn} />
+	<SignInMethods onsignedin={signedIn} />
 </main>
 
 <style>

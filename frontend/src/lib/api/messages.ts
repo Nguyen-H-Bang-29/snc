@@ -16,6 +16,10 @@ export function errorMessage(e: unknown): string {
 			return 'Thông tin chưa hợp lệ.';
 		case 'invite_invalid':
 			return 'Lời mời không hợp lệ hoặc đã hết hạn.';
+		case 'credentials_invalid':
+			return 'Email hoặc mật khẩu không đúng.';
+		case 'email_taken':
+			return 'Email này đã có tài khoản. Hãy đăng nhập.';
 		case 'invite_redeemed':
 			return 'Lời mời này đã được dùng.';
 		case 'reset_invalid':

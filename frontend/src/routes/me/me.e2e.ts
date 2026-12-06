@@ -1,49 +1,75 @@
 import { expect, test } from '@playwright/test';
-import { key, me, stubApi } from '../../lib/testing/e2e-stub';
+import { key, me, problem, stubApi } from '../../lib/testing/e2e-stub';
 
 test.use({ viewport: { width: 360, height: 780 } });
 
-test('member creates a peer invite and gets a shareable link', async ({ page }) => {
+test('rename, then set a first password', async ({ page }) => {
+	let current = me();
 	const calls = await stubApi(page, (req) => {
 		switch (key(req)) {
 			case 'GET /api/me':
-				return { json: me() };
-			case 'POST /api/invites':
-				return {
-					status: 201,
-					json: {
-						token: 'tok',
-						url: 'http://localhost/i/tok',
-						invite: {
-							id: 'i1',
-							status: 'pending',
-							placement: 'peer',
-							created_at: '2026-12-06T00:00:00Z',
-							expires_at: '2026-12-13T00:00:00Z',
-							redeemed_by: null,
-							redeemed_at: null
-						}
-					}
-				};
+				return { json: current };
+			case 'PATCH /api/me':
+				current = me({ display_name: 'Minh Anh' });
+				return { json: current };
+			case 'PUT /api/me/password':
+				current = { ...current, has_password: true };
+				return { status: 204 };
 		}
 	});
 
 	await page.goto('/me');
-	await page.getByLabel('Ngang hàng với bạn').check();
-	await page.getByRole('button', { name: 'Tạo link mời' }).click();
-	await expect(page.getByLabel('Link')).toHaveValue('http://localhost/i/tok');
-	await expect(page.getByText(/ngang hàng với bạn/)).toBeVisible();
-	expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ placement: 'peer' });
+	await page.getByRole('button', { name: 'Đổi tên' }).click();
+	await page.getByLabel('Tên hiển thị').fill('  Minh Anh ');
+	await page.getByRole('button', { name: 'Lưu' }).click();
+	await expect(page.getByText('Đã đổi tên.')).toBeVisible();
+	await expect(page.locator('.name')).toHaveText('Minh Anh');
+
+	await page.getByRole('button', { name: 'Đặt mật khẩu' }).click();
+	await expect(page.getByLabel('Mật khẩu hiện tại')).toHaveCount(0); // none set yet
+	await page.getByLabel(/Mật khẩu mới/).fill('a long passphrase');
+	await page.getByRole('button', { name: 'Đặt mật khẩu' }).last().click();
+	await expect(page.getByText('Đã lưu mật khẩu.')).toBeVisible();
+
+	expect(calls.filter((c) => c.method !== 'GET').map((c) => c.body)).toEqual([
+		{ display_name: 'Minh Anh' },
+		{ new_password: 'a long passphrase' }
+	]);
 });
 
-test('root sees no placement choice; members without can_invite see why', async ({ page }) => {
-	let current = me({ is_root: true });
-	await stubApi(page, (req) => (key(req) === 'GET /api/me' ? { json: current } : undefined));
+test('changing a password requires the current one', async ({ page }) => {
+	await stubApi(page, (req) => {
+		switch (key(req)) {
+			case 'GET /api/me':
+				return { json: me({ has_password: true }) };
+		}
+	});
+	await page.route('**/api/me/password', (r) => r.fulfill(problem(400, 'credentials_invalid')));
 	await page.goto('/me');
-	await expect(page.getByText('Người đứng đầu')).toBeVisible();
-	await expect(page.getByLabel('Ngang hàng với bạn')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Đổi', exact: true }).click();
+	await page.getByLabel('Mật khẩu hiện tại').fill('wrong one');
+	await page.getByLabel(/Mật khẩu mới/).fill('a long passphrase');
+	await page.getByRole('button', { name: 'Đổi mật khẩu' }).click();
+	await expect(page.getByRole('alert')).toHaveText('Mật khẩu hiện tại không đúng.');
+});
 
-	current = me({ can_invite: false });
-	await page.reload();
-	await expect(page.getByText(/chưa được quyền mời/)).toBeVisible();
+test('sign out ends the session and lands on login', async ({ page }) => {
+	let signedIn = true;
+	await stubApi(page, (req) => {
+		switch (key(req)) {
+			case 'GET /api/me':
+				return signedIn
+					? { json: me() }
+					: {
+							status: 401,
+							json: { type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' }
+						};
+			case 'POST /api/auth/logout':
+				signedIn = false;
+				return { status: 204 };
+		}
+	});
+	await page.goto('/me');
+	await page.getByRole('button', { name: 'Đăng xuất' }).click();
+	await expect(page).toHaveURL(/\/login$/);
 });

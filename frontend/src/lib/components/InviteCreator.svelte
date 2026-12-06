@@ -7,9 +7,11 @@
 	interface Props {
 		/** Root has no parent, so it cannot place a peer (SPEC §4 Placement). */
 		isRoot: boolean;
+		/** Refresh the invite list. */
+		oncreated?: () => Promise<void>;
 	}
 
-	let { isRoot }: Props = $props();
+	let { isRoot, oncreated }: Props = $props();
 
 	let placement = $state<Schemas['InvitePlacement']>('child');
 	let created = $state<Schemas['InviteCreated'] | null>(null);
@@ -21,6 +23,7 @@
 		message = null;
 		try {
 			created = await unwrap(api.POST('/invites', { body: { placement } }));
+			await oncreated?.();
 		} catch (e: unknown) {
 			message = errorMessage(e);
 		} finally {

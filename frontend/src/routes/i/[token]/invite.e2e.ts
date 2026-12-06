@@ -1,26 +1,30 @@
 import { expect, test } from '@playwright/test';
-import { key, me, stubApi } from '../../../lib/testing/e2e-stub';
+import { key, me, problem, stubApi } from '../../../lib/testing/e2e-stub';
 
 test.use({ viewport: { width: 360, height: 780 } });
 
-test('invitee joins with email OTP carrying the invite token', async ({ page }) => {
+test('OTP join: invite token sent, then confirm display name, then home', async ({ page }) => {
 	let joined = false;
+	let name = 'new';
 	const calls = await stubApi(page, (req) => {
 		switch (key(req)) {
 			case 'POST /api/auth/otp/request':
 				return { status: 204 };
 			case 'POST /api/auth/otp/verify':
 				joined = true;
-				return { json: { me: me(), is_new: true } };
+				return { json: { me: me({ display_name: name }), is_new: true } };
 			case 'GET /api/me':
 				return joined
-					? { json: me() }
+					? { json: me({ display_name: name }) }
 					: {
 							status: 401,
 							json: { type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' }
 						};
+			case 'PATCH /api/me':
+				name = 'Ngọc';
+				return { json: me({ display_name: name }) };
 		}
-		// invites/lookup is still 501 on the backend: the page must degrade, not fail.
+		// invites/lookup still 501 on the backend: the page degrades.
 	});
 
 	await page.goto('/i/tok123');
@@ -30,12 +34,54 @@ test('invitee joins with email OTP carrying the invite token', async ({ page }) 
 	await page.getByLabel('Mã đăng nhập').fill('123456');
 	await page.getByRole('button', { name: 'Tham gia' }).click();
 
+	await expect(page).toHaveURL(/\/welcome$/);
+	await expect(page.getByLabel('Tên hiển thị')).toHaveValue('new');
+	await page.getByLabel('Tên hiển thị').fill('Ngọc');
+	await page.getByRole('button', { name: 'Tiếp tục' }).click();
 	await expect(page).toHaveURL(/\/$/);
-	const posts = calls.filter((c) => c.method === 'POST');
-	expect(posts.map((c) => c.body)).toEqual([
+	await expect(page.getByText('Chào,')).toContainText('Ngọc');
+
+	expect(calls.filter((c) => c.method !== 'GET').map((c) => c.body)).toEqual([
 		{ email: 'new@example.com', invite_token: 'tok123' },
-		{ email: 'new@example.com', code: '123456', invite_token: 'tok123' }
+		{ email: 'new@example.com', code: '123456', invite_token: 'tok123' },
+		{ display_name: 'Ngọc' }
 	]);
+});
+
+test('password signup with the invite token', async ({ page }) => {
+	let joined = false;
+	const calls = await stubApi(page, (req) => {
+		switch (key(req)) {
+			case 'POST /api/auth/password/signup':
+				joined = true;
+				return { status: 201, json: { me: me(), is_new: true } };
+			case 'GET /api/me':
+				return joined ? { json: me() } : undefined;
+		}
+	});
+	await page.goto('/i/tok123');
+	await page.getByRole('tab', { name: 'Mật khẩu' }).click();
+	await page.getByLabel('Email').fill('new@example.com');
+	await page.getByLabel(/Tạo mật khẩu/).fill('short');
+	await expect(page.getByRole('button', { name: 'Tạo tài khoản' })).toBeDisabled();
+	await page.getByLabel(/Tạo mật khẩu/).fill('a long passphrase');
+	await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
+	await expect(page).toHaveURL(/\/welcome$/);
+	expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+		email: 'new@example.com',
+		password: 'a long passphrase',
+		invite_token: 'tok123'
+	});
+});
+
+test('existing email on signup is told to sign in', async ({ page }) => {
+	await page.route('**/api/auth/password/signup', (r) => r.fulfill(problem(409, 'email_taken')));
+	await page.goto('/i/tok123');
+	await page.getByRole('tab', { name: 'Mật khẩu' }).click();
+	await page.getByLabel('Email').fill('old@example.com');
+	await page.getByLabel(/Tạo mật khẩu/).fill('a long passphrase');
+	await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
+	await expect(page.getByRole('alert')).toHaveText('Email này đã có tài khoản. Hãy đăng nhập.');
 });
 
 test('shows the inviter when lookup is available', async ({ page }) => {
