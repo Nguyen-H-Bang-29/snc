@@ -233,5 +233,5 @@ async def test_me_reports_password_and_email_verification(
     assert me["has_password"] is False
     assert me["email_verified"] is False  # factory users have no verified email
     assert me["is_root"] is False
-    assert me["has_pay_qr"] is False
+    assert me["pay_qr_url"] is None
     assert me["bank"] is None

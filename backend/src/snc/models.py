@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal, override
+from typing import Any, Final, Literal, override
 
 from sqlalchemy import (
     BigInteger,
@@ -38,6 +38,10 @@ SplitMode = Literal["equal", "exact"]
 ShareStatus = Literal["unpaid", "paid"]
 BillLogKind = Literal["created", "edited", "voided", "share_paid", "share_unpaid"]
 InvitePlacement = Literal["child", "peer"]
+
+# Vietnamese alphabetical order (a ă â b c d đ e ê …) for names; created by migration 0008 from ICU,
+# so a server without ICU fails at migrate time, not on the first query.
+VI_COLLATION: Final = "vi_vn"
 
 
 class Ltree(UserDefinedType[str]):
@@ -98,8 +102,9 @@ class User(Base):
         ),
         # Root is the only node without a parent, and the only one nobody invited.
         CheckConstraint("(parent_id IS NULL) = (invited_by IS NULL)", name="parent_iff_inviter"),
-        CheckConstraint("(pay_qr IS NULL) = (pay_qr_type IS NULL)", name="pay_qr_all_or_none"),
-        CheckConstraint("pay_qr_type IN ('image/png', 'image/jpeg')", name="pay_qr_type_enum"),
+        CheckConstraint(
+            r"pay_qr_key ~ '^pay-qr/[0-9a-f]{32}\.(png|jpg)$'", name="pay_qr_key_format"
+        ),
         CheckConstraint(
             "(password_hash IS NULL) = (password_set_at IS NULL)", name="password_set_together"
         ),
@@ -118,10 +123,8 @@ class User(Base):
     bank_bin: Mapped[str | None] = mapped_column(Text)
     bank_account_no: Mapped[str | None] = mapped_column(Text)
     bank_account_name: Mapped[str | None] = mapped_column(Text)
-    # Static QR fallback (SPEC §4): re-encoded image bytes (≤ 1 MiB) and their media type.
-    # deferred: up to 1 MiB; never load it with the row (tree/directory queries).
-    pay_qr: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
-    pay_qr_type: Mapped[str | None] = mapped_column(Text)
+    # Static QR (SPEC v0.16 §4 Media storage): object key in the media bucket, not the image.
+    pay_qr_key: Mapped[str | None] = mapped_column(Text, unique=True)
     # Argon2id PHC string (SPEC §4 Password); parameters live in the string itself.
     password_hash: Mapped[str | None] = mapped_column(Text)
     password_set_at: Mapped[datetime | None] = _ts_null()
@@ -219,6 +222,7 @@ class Event(Base):
     __table_args__ = (
         CheckConstraint("capacity IS NULL OR capacity >= 1", name="capacity_positive"),
         Index(None, "starts_at"),
+        Index(None, "series_id", "starts_at"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -229,6 +233,8 @@ class Event(Base):
     location: Mapped[str] = mapped_column(Text)
     capacity: Mapped[int | None] = mapped_column(Integer)
     notes: Mapped[str] = mapped_column(Text, server_default="")
+    # SPEC §4 Series: weekly copies share it; null for a one-off.
+    series_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     cancelled_at: Mapped[datetime | None] = _ts_null()
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()

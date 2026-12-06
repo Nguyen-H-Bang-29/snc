@@ -5,11 +5,19 @@ from __future__ import annotations
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, EmailStr, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
-from snc import passwords
+from snc import banks, passwords
 from snc.models import InvitePlacement, User
 from snc.schemas.common import DisplayName, RequestModel, ResponseModel, Timestamp, UserRef
+from snc.textfold import ascii_upper
 from snc.tree import NodeView
 
 Email = Annotated[EmailStr, Field(max_length=254)]
@@ -88,13 +96,15 @@ class Me(ResponseModel):
     is_root: bool
     can_invite: bool
     bank: BankAccount | None
-    has_pay_qr: bool
+    pay_qr_url: str | None
     created_at: Timestamp
     impersonated_by: UserRef | None
 
     @classmethod
-    def from_user(cls, u: User, impersonated_by: UserRef | None = None) -> Me:
-        """Never touches the deferred ``pay_qr`` blob: ``pay_qr_type`` says whether one exists."""
+    def from_user(
+        cls, u: User, *, pay_qr_url: str | None, impersonated_by: UserRef | None = None
+    ) -> Me:
+        """``pay_qr_url`` = ``MediaStore.url(u.pay_qr_key)``; the schema doesn't know the origin."""
         bank = (
             None
             if u.bank_bin is None or u.bank_account_no is None or u.bank_account_name is None
@@ -111,7 +121,7 @@ class Me(ResponseModel):
             is_root=u.parent_id is None,
             can_invite=u.can_invite,
             bank=bank,
-            has_pay_qr=u.pay_qr_type is not None,
+            pay_qr_url=pay_qr_url,
             created_at=u.created_at,
             impersonated_by=impersonated_by,
         )
@@ -127,6 +137,19 @@ class MePatch(RequestModel):
 
     display_name: DisplayName | None = None
     bank: BankAccount | None = None
+
+    @field_validator("bank")
+    @classmethod
+    def _known_bank(cls, bank: BankAccount | None) -> BankAccount | None:
+        """BIN must be in the /banks snapshot; the name is stored as banks print it (A7)."""
+        if bank is None:
+            return None
+        if bank.bin not in banks.by_bin():
+            raise ValueError("bin is not in the bank list (GET /banks)")
+        name = ascii_upper(bank.account_name)
+        if not name:
+            raise ValueError("account_name has no letters or digits")
+        return bank.model_copy(update={"account_name": name})
 
     @model_validator(mode="after")
     def _check(self) -> Self:

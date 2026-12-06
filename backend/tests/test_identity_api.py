@@ -12,6 +12,7 @@ Fixture tree::
 from __future__ import annotations
 
 import dataclasses
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -375,3 +376,42 @@ async def test_list_users_is_active_members_by_name(
     assert resp.status_code == 200
     assert [u["display_name"] for u in resp.json()] == ["U1", "U5"]
     assert all(u["active"] for u in resp.json())
+
+
+# ---------------------------------------------------------------- Vietnamese text
+NFD_NAME = unicodedata.normalize("NFD", "Nguyễn Thị Hằng")
+
+
+async def test_text_is_stored_nfc(api: AsyncClient, db: AsyncSession) -> None:
+    root = await make_user(db, "u1")
+    api.cookies.set(SESSION_COOKIE, await make_session(db, root), domain="snc.test")
+    assert unicodedata.normalize("NFC", NFD_NAME) != NFD_NAME
+
+    resp = await api.patch("/api/me", json={"display_name": NFD_NAME})
+
+    assert resp.status_code == 200
+    assert resp.json()["display_name"] == "Nguyễn Thị Hằng"
+    await db.refresh(root)
+    assert unicodedata.is_normalized("NFC", root.display_name)
+
+
+async def test_length_limit_counts_composed_characters(api: AsyncClient, db: AsyncSession) -> None:
+    root = await make_user(db, "u1")
+    api.cookies.set(SESSION_COOKIE, await make_session(db, root), domain="snc.test")
+    name = "ễ" * 40  # 40 composed, 120 code points decomposed
+    resp = await api.patch("/api/me", json={"display_name": unicodedata.normalize("NFD", name)})
+    assert resp.status_code == 200
+
+
+async def test_directory_sorts_in_vietnamese_order(api: AsyncClient, db: AsyncSession) -> None:
+    root = await make_user(db, "u1")
+    for label, name in [("u2", "Đức"), ("u3", "Hà"), ("u4", "Dũng"), ("u5", "Bang"), ("u6", "Ân")]:
+        user = await make_user(db, label, root)
+        user.display_name = name
+    root.display_name = "Zoe"
+    await db.flush()
+    api.cookies.set(SESSION_COOKIE, await make_session(db, root), domain="snc.test")
+
+    names = [u["display_name"] for u in (await api.get("/api/users")).json()]
+
+    assert names == ["Ân", "Bang", "Dũng", "Đức", "Hà", "Zoe"]

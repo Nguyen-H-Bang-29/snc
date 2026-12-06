@@ -7,6 +7,7 @@ https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#joining-a-session
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Final
@@ -21,8 +22,10 @@ from testcontainers.community.postgres import PostgresContainer
 
 from snc.db import get_session, make_engine
 from snc.main import create_app
+from snc.media import memory_media
 from snc.ratelimit import SlidingWindow
 from snc.settings import Settings
+from tests.fakes import RecordingPurger
 
 BACKEND_DIR: Final = Path(__file__).resolve().parents[1]
 REPO_ROOT: Final = BACKEND_DIR.parent
@@ -43,6 +46,9 @@ def make_settings(database_url: str, **overrides: object) -> Settings:
         "database_url": database_url,
         "smtp_url": "smtp://127.0.0.1:2525",
         "mail_from": "SNC <no-reply@snc.test>",
+        # Never the repo's var/media; endpoint tests swap in an in-memory store anyway.
+        "media_backend": "local",
+        "media_dir": Path(tempfile.mkdtemp(prefix="snc-media-")),
     }
     return Settings.model_validate(values | overrides)
 
@@ -83,9 +89,11 @@ def app(database_url: str) -> FastAPI:
 
 
 def _fresh_limits(app: FastAPI) -> None:
-    """The app lives for the whole session; give each test its own per-IP budget."""
+    """The app lives for the whole session; give each test its own per-IP budget and an empty
+    in-memory media store (never the local directory or a real bucket)."""
     old: SlidingWindow = app.state.ip_limiter
     app.state.ip_limiter = SlidingWindow(old.limit, old.window)
+    app.state.media = memory_media(purger=RecordingPurger())
 
 
 @pytest.fixture

@@ -13,6 +13,8 @@ from snc.db import make_engine, make_sessionmaker
 from snc.errors import install_error_handlers
 from snc.mail.deps import build_email_sender
 from snc.mail.health import RelayHealth
+from snc.media import build_media, local_media_dir
+from snc.media_files import MediaFiles
 from snc.middleware import RequireJsonForMutations
 from snc.ratelimit import SlidingWindow
 from snc.routers import bills, events, identity
@@ -52,10 +54,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.relay_health = RelayHealth()
     app.state.login_failures = password_auth.new_failure_limiter()
     app.state.ip_limiter = SlidingWindow(IP_LIMIT, timedelta(seconds=IP_WINDOW_SECONDS))
+    app.state.media = build_media(cfg)
     install_error_handlers(app)
     app.add_middleware(RequireJsonForMutations, prefix=API_PREFIX)
     for module in (identity, events, bills):
         app.include_router(module.router, prefix=API_PREFIX)
+    if cfg.media_backend == "local":  # dev: the local store, same-origin (SPEC §7)
+        app.mount("/media", MediaFiles(directory=local_media_dir(cfg)), name="media")
     if cfg.spa_dir is not None:  # mounted last: API routes always win
         app.mount("/", SpaFiles(cfg.spa_dir, API_PREFIX), name="spa")
     return app

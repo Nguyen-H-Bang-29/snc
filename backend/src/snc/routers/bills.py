@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
-from snc import balances
+from snc import balances, banks, bill_views, bills
 from snc.auth import CurrentUser
 from snc.db import DbSession
-from snc.routers._common import Cursor, Limit, not_implemented
+from snc.media import Media
+from snc.routers._common import Cursor, Limit
 from snc.schemas.bills import (
     Balances,
     Bank,
@@ -18,9 +19,11 @@ from snc.schemas.bills import (
     BillSummary,
     BillVoid,
     OpenShare,
+    PreviewShare,
     SharePayment,
     ShareStatusPut,
     SplitPreview,
+    VietQr,
 )
 from snc.schemas.common import Page, UserRef
 
@@ -35,23 +38,37 @@ async def list_bills(
     cursor: Cursor = None,
     limit: Limit = 20,
 ) -> Page[BillSummary]:
-    not_implemented()
+    items, next_cursor = await bill_views.list_page(
+        db, me.user_id, include_settled=include_settled, cursor=cursor, limit=limit
+    )
+    return Page[BillSummary](items=items, next_cursor=next_cursor)
 
 
 @router.post("/bills", tags=["bills"], operation_id="createBill", status_code=201)
-async def create_bill(body: BillDraft, me: CurrentUser, db: DbSession) -> Bill:
-    not_implemented()
+async def create_bill(body: BillDraft, me: CurrentUser, db: DbSession, response: Response) -> Bill:
+    bill = await bills.create(db, me.user_id, body)
+    response.headers["Location"] = f"/api/bills/{bill.id}"
+    return await bill_views.view(db, bill, me.user_id)
 
 
 # Declared before /bills/{id} so "preview" is never parsed as an id (it would 422 anyway).
 @router.post("/bills/preview", tags=["bills"], operation_id="previewBill")
 async def preview_bill(body: BillDraft, me: CurrentUser, db: DbSession) -> SplitPreview:
-    not_implemented()
+    plan = await bills.preview(db, me.user_id, body)
+    return SplitPreview(
+        shares=[
+            PreviewShare(
+                user_id=c.user_id, units=c.units, amount_vnd=c.amount_vnd, is_creditor=c.is_creditor
+            )
+            for c in plan.shares
+        ],
+        creditor_residue_vnd=plan.residue,
+    )
 
 
 @router.get("/bills/{id}", tags=["bills"], operation_id="getBill")
 async def get_bill(id: UUID, me: CurrentUser, db: DbSession) -> Bill:
-    not_implemented()
+    return await bill_views.view(db, await bill_views.load(db, id), me.user_id)
 
 
 @router.put("/bills/{id}", tags=["bills"], operation_id="replaceBill")
@@ -61,7 +78,7 @@ async def replace_bill(
     me: CurrentUser,
     db: DbSession,
 ) -> Bill:
-    not_implemented()
+    return await bill_views.view(db, await bills.replace(db, me.user_id, id, body), me.user_id)
 
 
 @router.post("/bills/{id}/void", tags=["bills"], operation_id="voidBill")
@@ -71,7 +88,7 @@ async def void_bill(
     me: CurrentUser,
     db: DbSession,
 ) -> Bill:
-    not_implemented()
+    return await bill_views.view(db, await bills.void(db, me.user_id, id, body), me.user_id)
 
 
 @router.put("/bills/{id}/shares/{debtor_id}/status", tags=["bills"], operation_id="setShareStatus")
@@ -82,7 +99,8 @@ async def set_share_status(
     me: CurrentUser,
     db: DbSession,
 ) -> Bill:
-    not_implemented()
+    bill = await bills.set_status(db, me.user_id, id, debtor_id, body.status)
+    return await bill_views.view(db, bill, me.user_id)
 
 
 @router.get(
@@ -93,8 +111,26 @@ async def get_share_payment(
     debtor_id: UUID,
     me: CurrentUser,
     db: DbSession,
+    media: Media,
 ) -> SharePayment:
-    not_implemented()
+    p = await bills.payment(db, me.user_id, id, debtor_id)
+    qr = None
+    if p.bank is not None and p.payload is not None:
+        qr = VietQr(
+            payload=p.payload,
+            bank=Bank(
+                bin=p.bank.bin, code=p.bank.code, short_name=p.bank.short_name, name=p.bank.name
+            ),
+            account_no=p.creditor.bank_account_no or "",
+            account_name=p.creditor.bank_account_name or "",
+        )
+    return SharePayment(
+        method="vietqr" if qr else "image",
+        amount_vnd=p.amount_vnd,
+        memo=p.memo,
+        vietqr=qr,
+        image_url=None if qr else media.url(p.creditor.pay_qr_key),
+    )
 
 
 @router.get("/balances", tags=["bills"], operation_id="getBalances")
@@ -124,5 +160,10 @@ async def get_balances(me: CurrentUser, db: DbSession) -> Balances:
 
 
 @router.get("/banks", tags=["reference"], operation_id="listBanks")
-async def list_banks(me: CurrentUser) -> list[Bank]:
-    not_implemented()
+async def list_banks(me: CurrentUser, response: Response) -> list[Bank]:
+    # Static per deploy; private because the route needs a session.
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return [
+        Bank(bin=b.bin, code=b.code, short_name=b.short_name, name=b.name)
+        for b in banks.all_banks()
+    ]

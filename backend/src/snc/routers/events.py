@@ -15,7 +15,15 @@ from snc.auth import CurrentUser
 from snc.db import DbSession
 from snc.routers._common import AppSettings, Cursor, Limit
 from snc.schemas.common import Page, UserRef
-from snc.schemas.events import Event, EventCreate, EventPatch, EventSummary, Rsvp, RsvpPut
+from snc.schemas.events import (
+    Event,
+    EventCreate,
+    EventPatch,
+    EventSummary,
+    RepeatRequest,
+    Rsvp,
+    RsvpPut,
+)
 
 router = APIRouter(tags=["events"])
 
@@ -49,6 +57,7 @@ def _event(v: events.EventView) -> Event:
         waitlist_count=v.waitlist_count,
         cancelled_at=e.cancelled_at,
         my_rsvp=None if v.my_rsvp is None else _rsvp(v.my_rsvp),
+        series_id=e.series_id,
         notes=e.notes,
         created_at=e.created_at,
         updated_at=e.updated_at,
@@ -80,6 +89,7 @@ async def list_events(
                 waitlist_count=r.waitlist_count,
                 cancelled_at=r.event.cancelled_at,
                 my_rsvp=None if r.my_rsvp is None else _rsvp(r.my_rsvp),
+                series_id=r.event.series_id,
             )
             for r in rows
         ],
@@ -119,20 +129,29 @@ async def update_event(
     body: EventPatch,
     me: CurrentUser,
     db: DbSession,
+    scope: events.EditScope = "this",
 ) -> Event:
     changes = {name: getattr(body, name) for name in body.model_fields_set}
-    event = await events.update(db, me, id, changes)
+    event = await events.update(db, me, id, changes, scope=scope)
     return _event(await events.view(db, event, me))
 
 
 @router.post("/events/{id}/cancel", operation_id="cancelEvent")
-async def cancel_event(id: UUID, me: CurrentUser, db: DbSession) -> Event:
-    return _event(await events.view(db, await events.cancel(db, me, id), me))
+async def cancel_event(
+    id: UUID, me: CurrentUser, db: DbSession, scope: events.EditScope = "this"
+) -> Event:
+    return _event(await events.view(db, await events.cancel(db, me, id, scope=scope), me))
 
 
 @router.post("/events/{id}/repeat", operation_id="repeatEvent", status_code=201)
-async def repeat_event(id: UUID, me: CurrentUser, db: DbSession, response: Response) -> Event:
-    event = await events.repeat(db, me, id)
+async def repeat_event(
+    id: UUID,
+    me: CurrentUser,
+    db: DbSession,
+    response: Response,
+    body: RepeatRequest | None = None,
+) -> Event:
+    event = await events.repeat(db, me, id, weeks=(body or RepeatRequest()).weeks)
     response.headers["Location"] = f"/api/events/{event.id}"
     return _event(await events.view(db, event, me))
 

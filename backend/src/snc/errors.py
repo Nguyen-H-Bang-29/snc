@@ -49,6 +49,7 @@ ProblemCode = Literal[
     "reset_invalid",
     "impersonation_forbidden",
     "not_impersonating",
+    "qr_not_found",
 ]
 
 # Scaffolding-only status for unimplemented handlers. Not in the contract; must be gone

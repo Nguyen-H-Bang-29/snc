@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from snc.mail.contract import EmailDeliveryError, OutgoingEmail
@@ -38,3 +39,13 @@ class MemoryEmailSender:
             if email.to == address:
                 return email
         raise AssertionError(f"no email sent to {address}")
+
+
+class RecordingPurger:
+    """media.Purger that remembers what it was asked to purge."""
+
+    def __init__(self) -> None:
+        self.purged: list[str] = []
+
+    async def purge(self, urls: Sequence[str]) -> None:
+        self.purged.extend(urls)

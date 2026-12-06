@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterator
 
 import pytest
@@ -113,20 +114,18 @@ async def test_invite_placement_is_enumerated(db: AsyncSession) -> None:
 
 
 @pytest.mark.parametrize(
-    ("qr", "qr_type"),
-    [(b"\x89", None), (None, "image/png"), (b"\x89", "image/gif")],
+    "key",
+    ["pay-qr/../x.png", "pay-qr/abc.png", f"pay-qr/{'a' * 32}.gif", f"other/{'a' * 32}.png"],
 )
-async def test_pay_qr_is_typed_all_or_none(
-    db: AsyncSession, qr: bytes | None, qr_type: str | None
-) -> None:
+async def test_pay_qr_key_is_a_media_key(db: AsyncSession, key: str) -> None:
     with pytest.raises(IntegrityError):
         async with db.begin_nested():
             await db.execute(
                 text(
-                    "INSERT INTO users (display_name, email, path, pay_qr, pay_qr_type)"
-                    " VALUES ('R', 'r@x.co', 'u1', :qr, :qr_type)"
+                    "INSERT INTO users (display_name, email, path, pay_qr_key)"
+                    " VALUES ('R', 'r@x.co', 'u1', :key)"
                 ),
-                {"qr": qr, "qr_type": qr_type},
+                {"key": key},
             )
 
 
@@ -328,5 +327,37 @@ def test_0005_marks_existing_emails_verified(scratch_db_url: str) -> None:
         with eng.connect() as conn:
             gone = conn.execute(text("SELECT to_regclass('password_resets')")).scalar_one()
             assert gone is None
+    finally:
+        eng.dispose()
+
+
+def test_0008_normalises_stored_text_to_nfc(scratch_db_url: str) -> None:
+    """Rows written before the API normalised input get NFC; the vi_vn collation exists."""
+    cfg = alembic_config(scratch_db_url)
+    command.upgrade(cfg, "0007")
+    eng = create_engine(scratch_db_url)
+    nfd = unicodedata.normalize("NFD", "Đức Hằng")
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, display_name, email, path)"
+                    " VALUES (:r, :name, 'r@x.co', 'u1')"
+                ),
+                {"r": _R, "name": nfd},
+            )
+
+        command.upgrade(cfg, "0008")
+        with eng.connect() as conn:
+            name = conn.execute(text("SELECT display_name FROM users")).scalar_one()
+            assert name == unicodedata.normalize("NFC", nfd) != nfd
+            order = conn.execute(
+                text(
+                    "SELECT x FROM (VALUES ('Đức'), ('Hà'), ('Dũng')) v(x) ORDER BY x COLLATE vi_vn"
+                )
+            ).scalars()
+            assert list(order) == ["Dũng", "Đức", "Hà"]
+
+        command.downgrade(cfg, "0007")
     finally:
         eng.dispose()

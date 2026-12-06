@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Final, Literal
+from pathlib import Path
+from typing import Final, Literal, Self
 
-from pydantic import DirectoryPath, Field, PostgresDsn, SecretStr
+from pydantic import DirectoryPath, Field, PostgresDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SESSION_COOKIE: Final = "__Host-snc_session"
@@ -51,7 +52,54 @@ class Settings(BaseSettings):
         default=None,
         description="SvelteKit adapter-static build to serve at / (SPEC §7); unset = API only.",
     )
+    # Media storage (SPEC v0.16 §4 Media storage). "s3" = S3-compatible bucket (R2); "local" = a
+    # directory the API serves at /media (dev). Unset: "s3" if a bucket is configured, "local" only
+    # with SNC_DEBUG, otherwise startup fails, so a lost secret can't silently put prod images on
+    # the container's ephemeral disk.
+    media_backend: Literal["local", "s3"] | None = None
+    media_bucket: str = ""
+    media_s3_endpoint: str = Field(
+        default="", description="https://<account>.r2.cloudflarestorage.com"
+    )
+    media_s3_key_id: str = ""
+    media_s3_secret: SecretStr = SecretStr("")
+    media_public_url: str = Field(
+        default="",
+        description="Public origin of the media, e.g. https://img.snc.sarl (S3: required).",
+    )
+    media_dir: Path = Field(default=Path("var/media"), description="Local store (no bucket).")
+    cf_zone_id: str = Field(default="", description="Set → purge replaced media from Cloudflare.")
+    cf_purge_token: SecretStr = SecretStr("")
     debug: bool = False
+
+    @model_validator(mode="after")
+    def _media_complete(self) -> Self:
+        s3_fields = {
+            "SNC_MEDIA_BUCKET": self.media_bucket,
+            "SNC_MEDIA_S3_ENDPOINT": self.media_s3_endpoint,
+            "SNC_MEDIA_S3_KEY_ID": self.media_s3_key_id,
+            "SNC_MEDIA_S3_SECRET": self.media_s3_secret.get_secret_value(),
+        }
+        if self.media_backend is None:
+            if self.media_bucket:
+                self.media_backend = "s3"
+            elif self.debug:
+                self.media_backend = "local"
+            else:
+                raise ValueError("set SNC_MEDIA_BACKEND (s3 in production; local needs intent)")
+        if self.media_backend == "s3":
+            missing = [k for k, v in s3_fields.items() if not v]
+            if not self.media_public_url:
+                missing.append("SNC_MEDIA_PUBLIC_URL")
+            if missing:
+                raise ValueError(f"SNC_MEDIA_BACKEND=s3 needs {missing}")
+        elif any(s3_fields.values()):
+            raise ValueError("S3 media settings are set but SNC_MEDIA_BACKEND=local")
+        if self.media_public_url and not self.media_public_url.startswith(("https://", "http://")):
+            raise ValueError("SNC_MEDIA_PUBLIC_URL must be an absolute http(s) URL")
+        if bool(self.cf_zone_id) != bool(self.cf_purge_token.get_secret_value()):
+            raise ValueError("SNC_CF_ZONE_ID and SNC_CF_PURGE_TOKEN go together")
+        return self
 
 
 @lru_cache(maxsize=1)
