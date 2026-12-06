@@ -1,6 +1,9 @@
 # SNC — Master Spec
 
-Status: **draft v0.15** (2026-12-06: "Repeat" adds n weeks (1-12) after the series' last open occurrence;
+Status: **draft v0.16** (2026-12-06: static QR images live in object storage (Cloudflare R2) and are served from
+the media origin `https://img.snc.sarl` through Cloudflare's cache at unguessable URLs; `Me.pay_qr_url` replaces
+`has_pay_qr`, `getPayQr` is removed;
+v0.15: "Repeat" adds n weeks (1-12) after the series' last open occurrence;
 v0.14: weekly copies form a series; edit/cancel "this" or "this and following";
 v0.13: bills groundwork: VietQR memo rule, image decode limits, bank snapshot source,
 bill numbering;
@@ -224,9 +227,23 @@ number and numbers are never reused.
 
 **Static QR.** A member may upload one QR image (`image/png` or `image/jpeg`, ≤ 1 MiB, type checked by magic
 bytes, never by name; at most 4096 × 4096 px, checked from the header before full decode, else 422, as a
-decompression-bomb guard). The server re-encodes it (PNG → PNG keeping alpha, JPEG → JPEG quality 90) to strip
-metadata (EXIF location etc.) and serves it with its
-own content type and `X-Content-Type-Options: nosniff`. **Payment method resolution** per share: creditor has a
+decompression-bomb guard). The server re-encodes it (PNG → PNG keeping alpha, JPEG → JPEG quality 90; EXIF
+orientation applied first) to strip metadata (EXIF location etc.).
+
+**Media storage.** Re-encoded images are objects in an S3-compatible bucket (production: Cloudflare R2), never in
+Postgres. Key = `pay-qr/<32 hex chars from a CSPRNG (128 bits)>.png|.jpg`, a new key for every upload, never
+reused, carrying nothing about the owner. Objects are stored with their content type and
+`Cache-Control: public, max-age=31536000, immutable`, and are served from the **media origin**
+`https://img.snc.sarl` (R2 custom domain, Cloudflare cache, `X-Content-Type-Options: nosniff` added at the edge;
+the `r2.dev` URL stays disabled). The URL is a **capability**: anyone holding it can view the image, without a
+session. Accepted because the image is a payment QR its owner hands to payers anyway; the API gives the URL only to
+authenticated members (`Me.pay_qr_url` to the owner, `SharePayment.image_url` to a debtor or the creditor).
+Replace and delete: the user row changes in the request's transaction (the new object is written before it
+commits); after commit the old object is deleted and its URL purged from Cloudflare's cache, best effort, logged on
+failure. A browser that already has the old image may keep showing it from its own cache. Objects that no user
+references and are older than 1 h are deleted by an operator sweep (`python -m snc.admin sweep-media`), which
+also catches uploads whose transaction failed. Images are not in the `pg_dump` backups; if the bucket is lost,
+members re-upload. **Payment method resolution** per share: creditor has a
 bank account → `vietqr`; else has an image → `image` (same memo, shown for copying; amount shown for typing).
 **Invariant:** the creditor of every open bill has a payment method. `POST /bills` returns 409
 `creditor_no_payment` when the caller has neither; removing one's last method (`PATCH /me {bank: null}` with no
@@ -241,7 +258,7 @@ an open bill.
 users(id uuid pk, display_name text, email citext unique, google_sub text unique null,
       parent_id uuid fk null, invited_by uuid fk null, path ltree unique, can_invite bool default true,
       revoked_at timestamptz null, bank_bin text null, bank_account_no text null,
-      bank_account_name text null, pay_qr bytea null, pay_qr_type text null,
+      bank_account_name text null, pay_qr_key text unique null,
       password_hash text null, password_set_at null, email_verified_at null, created_at)
 password_resets(token_hash bytea pk, user_id fk, created_by fk, expires_at, consumed_at null, created_at)
 invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer default child, expires_at,
@@ -270,7 +287,7 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `POST /users/{id}/password-reset` · `GET /auth/password-reset/{token}` · `POST /auth/password-reset` | Manager-issued reset link |
 | `POST /auth/logout` · `GET /me` · `PATCH /me` | Session, profile, bank info |
 | `POST /users/{id}/impersonate` · `POST /auth/impersonation/end` · `GET /me/impersonations` | Impersonation (§4, A10) |
-| `PUT /me/pay-qr` (raw image body) · `DELETE /me/pay-qr` · `GET /users/{id}/pay-qr` | Static QR image (§4) |
+| `PUT /me/pay-qr` (raw image body) · `DELETE /me/pay-qr` | Static QR image (§4); viewed at its media URL |
 | `GET /invites/lookup/{token}` | Public: inviter name, validity |
 | `POST /invites` `{placement}` · `GET /invites` · `DELETE /invites/{id}` | Manage own invites |
 | `GET /tree` · `POST /users/{id}/cut` · `POST /users/{id}/uncut` · `PATCH /users/{id}` | Tree: any member. Mutations: manage rule (§4) |
@@ -304,9 +321,13 @@ preflight, which fails without CORS: the same defence holds.
   static files with `200.html` fallback for non-`/api` paths; `/_app/immutable/*` cached immutable, everything else
   `no-cache`), `fly.toml` for the app (region `sin`, TLS at Fly's proxy, cert for `snc.sarl` via `fly certs`,
   Cloudflare DNS only), `db/fly.toml` for Postgres (official `postgres:16` image + volume, `ltree` + `citext`,
-  private network only), nightly `pg_dump` from a scheduled Machine to storage off Fly (destination TBD) on top of
+  private network only), media bucket (Cloudflare R2, location hint Asia-Pacific; custom domain `img.snc.sarl`,
+  Smart Tiered Cache on, a response-header rule adding `X-Content-Type-Options: nosniff`; the API holds an R2 token
+  scoped to that bucket and a zone token that may only purge cache), nightly `pg_dump` from a scheduled Machine to storage off Fly (destination TBD) on top of
   Fly's daily volume snapshots. Migrations run as the release command (`alembic upgrade head`). Local dev keeps
-  `backend/compose.yaml`.
+  `backend/compose.yaml`; in dev the media store is a local directory the API serves under `/media/`, so
+  `pay_qr_url` is same-origin there. The SPA loads QR images from the media origin: a CSP, if one is added, must
+  allow it in `img-src`.
 - Worktrees: `~/projects/snc-backend` (branch `backend`), `~/projects/snc-frontend` (branch `frontend`).
 
 ## 8. Out of scope (v1)

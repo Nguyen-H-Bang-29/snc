@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.15.0
+  version: 0.16.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -385,7 +385,7 @@ paths:
             schema: { type: string, contentMediaType: image/jpeg, maxLength: 1048576 }
       responses:
         '200':
-          description: Updated user (has_pay_qr = true).
+          description: Updated user (pay_qr_url = the new image's URL).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
@@ -605,26 +605,6 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
-  /users/{id}/pay-qr:
-    get:
-      tags: [users]
-      operationId: getPayQr
-      summary: A member's static QR image. Any active member.
-      parameters:
-        - $ref: '#/components/parameters/Id'
-      responses:
-        '200':
-          description: The image, served with X-Content-Type-Options nosniff.
-          content:
-            image/png:
-              schema: { type: string, contentMediaType: image/png }
-            image/jpeg:
-              schema: { type: string, contentMediaType: image/jpeg }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '500': { $ref: '#/components/responses/InternalError' }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
   # ---------------------------------------------------------------- users directory
   /users:
     get:
@@ -1365,7 +1345,7 @@ components:
           description: Server normalises to upper-case ASCII without diacritics, as banks display it.
     Me:
       type: object
-      required: [id, display_name, email, email_verified, has_password, is_root, can_invite, bank, has_pay_qr, created_at,
+      required: [id, display_name, email, email_verified, has_password, is_root, can_invite, bank, pay_qr_url, created_at,
                  impersonated_by]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
@@ -1380,7 +1360,13 @@ components:
           oneOf:
             - $ref: '#/components/schemas/BankAccount'
             - type: 'null'
-        has_pay_qr: { type: boolean, description: 'A static QR image is uploaded (GET /users/{id}/pay-qr).' }
+        pay_qr_url:
+          description: |
+            Absolute URL of my static QR image on the media origin (SPEC §4 Media storage), or null if none.
+            A capability URL: changes on every upload; viewable without a session.
+          oneOf:
+            - { type: string, format: uri }
+            - type: 'null'
         created_at: { $ref: '#/components/schemas/Timestamp' }
         impersonated_by:
           description: 'Set while a manager is acting as this user (SPEC §4); the UI shows the impersonation banner.'
@@ -1807,9 +1793,9 @@ components:
             - $ref: '#/components/schemas/VietQr'
             - type: 'null'
         image_url:
-          description: Set iff method = image; same-origin path to GET /users/{id}/pay-qr.
+          description: Set iff method = image; the creditor's image URL on the media origin (SPEC §4 Media storage).
           oneOf:
-            - type: string
+            - { type: string, format: uri }
             - type: 'null'
     VietQr:
       type: object

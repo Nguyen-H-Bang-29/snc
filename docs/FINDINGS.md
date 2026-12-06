@@ -14,6 +14,38 @@ Rules
 
 ## Open
 
+### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
+- **From** backend · **Owner** main (deploy); the Cloudflare steps need Bang (account access)
+- **Evidence** SPEC v0.16 moves QR images out of Postgres into R2 served from `https://img.snc.sarl`.
+  Nothing in `deploy/` provisions it yet.
+- **Expected**
+  - **Cloudflare:**
+    - an R2 bucket (location hint APAC), with custom domain `img.snc.sarl` and `r2.dev` left disabled;
+    - Smart Tiered Cache on;
+    - a response-header transform rule on `img.snc.sarl` adding `X-Content-Type-Options: nosniff`;
+    - an R2 API token (Object Read & Write, that bucket only);
+    - an API token with only Zone → Cache Purge on `snc.sarl`.
+  - **Fly:** the tokens as `snc-sarl` secrets; non-secret media env in `deploy/fly.toml`. The backend PR will
+    name the exact variables in `backend/.env.example`.
+  - **`deploy/README.md`:** a schedule for `python -m snc.admin sweep-media`, and a note that images are not in
+    `pg_dump`.
+- **Meanwhile** The backend develops against a local-directory store; prod needs this before the backend PR deploys.
+
+### F7 · frontend · static QR moves to a media URL (SPEC v0.16, openapi 0.16.0) (2026-12-06)
+- **From** backend · **Owner** frontend
+- **Evidence** openapi 0.16.0:
+  - `Me.has_pay_qr` is replaced by `Me.pay_qr_url`, an absolute URI or null.
+  - `GET /users/{id}/pay-qr` (`getPayQr`) is removed.
+  - `SharePayment.image_url` is now an absolute URI on the media origin `https://img.snc.sarl` (same-origin
+    `/media/...` in dev).
+- **Expected**
+  - Regenerate the types.
+  - Render `<img src>` straight from `pay_qr_url` / `image_url`: no credentials needed, and they are
+    immutable, so no cache-busting.
+  - "Has a QR" becomes `pay_qr_url !== null`.
+  - If a CSP is added, allow the media origin in `img-src`.
+- **Meanwhile** Until the backend PR lands, the old fields keep working.
+
 ### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
 - **From** backend · **Owner** frontend
 - **Evidence** `src/routes/+page.svelte:39-40` use `＋` (U+FF0B FULLWIDTH PLUS SIGN). The system stack
