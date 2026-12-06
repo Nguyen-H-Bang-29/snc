@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import type { Schemas } from '#lib/api/client.js';
-	import SignInMethods from '#lib/components/SignInMethods.svelte';
+	import SignInForm from '#lib/components/SignInForm.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -27,7 +27,7 @@
 		{/if}
 		Tạo tài khoản bằng mật khẩu hoặc mã gửi qua email.
 	</p>
-	<SignInMethods inviteToken={data.token} onsignedin={signedIn} />
+	<SignInForm inviteToken={data.token} onsignedin={signedIn} />
 </main>
 
 <style>

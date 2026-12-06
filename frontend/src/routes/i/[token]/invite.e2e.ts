@@ -30,8 +30,8 @@ test('OTP join: invite token sent, then confirm display name, then home', async 
 	await page.goto('/i/tok123');
 	await expect(page.getByText('Bạn được mời tham gia SNC.')).toBeVisible();
 	await page.getByLabel('Email').fill('new@example.com');
-	await page.getByRole('button', { name: 'Gửi mã đăng nhập' }).click();
-	await page.getByLabel('Mã đăng nhập').fill('123456');
+	await page.getByRole('button', { name: 'Gửi mã qua email' }).click();
+	await page.getByLabel(/hoặc mã 6 số/).fill('123456');
 	await page.getByRole('button', { name: 'Tham gia' }).click();
 
 	await expect(page).toHaveURL(/\/welcome$/);
@@ -60,14 +60,13 @@ test('password signup with the invite token', async ({ page }) => {
 		}
 	});
 	await page.goto('/i/tok123');
-	await page.getByRole('tab', { name: 'Mật khẩu' }).click();
 	await page.getByLabel('Email').fill('new@example.com');
-	await page.getByLabel(/Tạo mật khẩu/).fill('short');
-	await expect(page.getByRole('button', { name: 'Tạo tài khoản' })).toBeDisabled();
-	await page.getByLabel(/Tạo mật khẩu/).fill('a long passphrase');
+	await page.getByLabel(/hoặc mã 6 số/).fill('short');
+	await expect(page.getByRole('button', { name: 'Tham gia' })).toBeDisabled();
+	await page.getByLabel(/hoặc mã 6 số/).fill('a long passphrase');
 	await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
 	await expect(page).toHaveURL(/\/welcome$/);
-	expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+	expect(calls.find((c) => c.path === '/api/auth/password/signup')?.body).toEqual({
 		email: 'new@example.com',
 		password: 'a long passphrase',
 		invite_token: 'tok123'
@@ -77,9 +76,8 @@ test('password signup with the invite token', async ({ page }) => {
 test('existing email on signup is told to sign in', async ({ page }) => {
 	await page.route('**/api/auth/password/signup', (r) => r.fulfill(problem(409, 'email_taken')));
 	await page.goto('/i/tok123');
-	await page.getByRole('tab', { name: 'Mật khẩu' }).click();
 	await page.getByLabel('Email').fill('old@example.com');
-	await page.getByLabel(/Tạo mật khẩu/).fill('a long passphrase');
+	await page.getByLabel(/hoặc mã 6 số/).fill('a long passphrase');
 	await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
 	await expect(page.getByRole('alert')).toHaveText('Email này đã có tài khoản. Hãy đăng nhập.');
 });

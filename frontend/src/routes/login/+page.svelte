@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { safeNext } from '#lib/auth.js';
-	import SignInMethods from '#lib/components/SignInMethods.svelte';
+	import SignInForm from '#lib/components/SignInForm.svelte';
 
 	async function signedIn(): Promise<void> {
 		await goto(safeNext(page.url.searchParams.get('next')), {
@@ -18,7 +18,7 @@
 
 <main>
 	<h1>SNC</h1>
-	<SignInMethods onsignedin={signedIn} />
+	<SignInForm onsignedin={signedIn} />
 </main>
 
 <style>

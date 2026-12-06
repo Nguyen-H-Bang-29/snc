@@ -5,13 +5,18 @@
 		id: string;
 		label: string;
 		value: string;
-		/** "current-password" for sign-in, "new-password" when setting one (password managers rely on it). */
-		autocomplete: 'current-password' | 'new-password';
+		/**
+		 * "current-password" for sign-in, "new-password" when setting one (password managers rely on
+		 * it), "one-time-code" once an email code was requested (lets the OS offer the code).
+		 */
+		autocomplete: 'current-password' | 'new-password' | 'one-time-code';
+		/** Native minlength for new passwords. Off when the field also takes a 6-digit code. */
+		enforceMinLength?: boolean;
 	}
 
-	let { id, label, value = $bindable(), autocomplete }: Props = $props();
+	let { id, label, value = $bindable(), autocomplete, enforceMinLength = true }: Props = $props();
 	let show = $state(false);
-	const isNew = $derived(autocomplete === 'new-password');
+	const isNew = $derived(autocomplete === 'new-password' && enforceMinLength);
 </script>
 
 <label for={id}>{label}</label>

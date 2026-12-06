@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { problem } from '../../lib/testing/e2e-stub';
+import { key, problem, stubApi } from '../../lib/testing/e2e-stub';
 
 test.use({ viewport: { width: 360, height: 780 } });
 
@@ -64,8 +64,8 @@ test('email OTP sign-in lands on home', async ({ page }) => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/login$/);
 	await page.getByLabel('Email').fill('m@example.com');
-	await page.getByRole('button', { name: 'Gửi mã đăng nhập' }).click();
-	await page.getByLabel('Mã đăng nhập').fill('123456');
+	await page.getByRole('button', { name: 'Gửi mã qua email' }).click();
+	await page.getByLabel('Mật khẩu hoặc mã 6 số').fill('123456');
 	await page.getByRole('button', { name: 'Đăng nhập' }).click();
 
 	await expect(page).toHaveURL(/\/$/);
@@ -99,8 +99,21 @@ test('wrong code shows the problem message', async ({ page }) => {
 	);
 	await page.goto('/login');
 	await page.getByLabel('Email').fill('m@example.com');
-	await page.getByRole('button', { name: 'Gửi mã đăng nhập' }).click();
-	await page.getByLabel('Mã đăng nhập').fill('000000');
+	await page.getByRole('button', { name: 'Gửi mã qua email' }).click();
+	await page.getByLabel('Mật khẩu hoặc mã 6 số').fill('000000');
 	await page.getByRole('button', { name: 'Đăng nhập' }).click();
 	await expect(page.getByRole('alert')).toHaveText('Mã không đúng hoặc đã hết hạn.');
+});
+
+test('one form: no tabs, and Enter in the email field sends a code', async ({ page }) => {
+	const calls = await stubApi(page, (req) =>
+		key(req) === 'POST /api/auth/otp/request' ? { status: 204 } : undefined
+	);
+	await page.goto('/login');
+	await expect(page.getByRole('tab')).toHaveCount(0);
+	await page.getByLabel('Email').fill('m@example.com');
+	await page.getByLabel('Email').press('Enter');
+	await expect(page.getByText(/chỉ được gửi tới/)).toBeVisible();
+	await expect(page.getByLabel('Mật khẩu hoặc mã 6 số')).toBeFocused();
+	expect(calls.filter((c) => c.path === '/api/auth/otp/request')).toHaveLength(1);
 });
