@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from snc import balances
 from snc.auth import CurrentUser
 from snc.db import DbSession
 from snc.routers._common import Cursor, Limit, not_implemented
@@ -16,11 +17,12 @@ from snc.schemas.bills import (
     BillDraft,
     BillSummary,
     BillVoid,
+    OpenShare,
     SharePayment,
     ShareStatusPut,
     SplitPreview,
 )
-from snc.schemas.common import Page
+from snc.schemas.common import Page, UserRef
 
 router = APIRouter()
 
@@ -97,7 +99,28 @@ async def get_share_payment(
 
 @router.get("/balances", tags=["bills"], operation_id="getBalances")
 async def get_balances(me: CurrentUser, db: DbSession) -> Balances:
-    not_implemented()
+    owe, owed = await balances.for_user(db, me.user_id)
+
+    def share(o: balances.Open) -> OpenShare:
+        return OpenShare(
+            bill_id=o.bill_id,
+            bill_no=o.bill_no,
+            title=o.title,
+            counterparty=UserRef(
+                id=o.counterparty_id,
+                display_name=o.counterparty_name,
+                active=o.counterparty_active,
+            ),
+            amount_vnd=o.amount_vnd,
+            created_at=o.created_at,
+        )
+
+    return Balances(
+        owe_vnd=sum(o.amount_vnd for o in owe),
+        owed_vnd=sum(o.amount_vnd for o in owed),
+        owe=[share(o) for o in owe],
+        owed=[share(o) for o in owed],
+    )
 
 
 @router.get("/banks", tags=["reference"], operation_id="listBanks")
