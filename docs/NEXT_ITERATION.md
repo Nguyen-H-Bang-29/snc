@@ -1,4 +1,4 @@
-# Next iteration plan: bills (drafted 2026-12-06, SPEC v0.12)
+# Next iteration plan: bills (drafted 2026-12-06, SPEC v0.12; status 2026-12-06 07:45 UTC, SPEC v0.15)
 
 Working doc, not part of the contract. SPEC.md / openapi.yaml stay the source of truth.
 The previous plan (events iteration) is in git history: `git log -p -- docs/NEXT_ITERATION.md`.
@@ -7,25 +7,27 @@ The previous plan (events iteration) is in git history: `git log -p -- docs/NEXT
 
 | Area | State |
 |---|---|
-| main | SPEC v0.12. PR #3 (backend) and #2 (frontend) merged 2026-12-06 (`a1bb9ad`); FINDINGS has no open entries. |
-| backend | 405 tests, 96 % coverage. Done: sign-in (OTP, password), invites, tree, reset links, impersonation, events + RSVP/waitlist, `getBalances`, SPA serving. **Stubs (501):** all bills ops except `getBalances`, `listBanks`, `updateMe` with `bank`, `putPayQr` / `deletePayQr` / `getPayQr`, Google (404 by design). |
-| frontend | 52 unit + 33 e2e. Done: home, login, invite, reset, welcome, me, invites, tree, events (list/new/detail), impersonation banner. **No bills or payment-method screens.** |
-| infra | **Deployed 2026-12-06** (`a1bb9ad`): `https://snc.sarl` on Fly `snc-sarl` (1 machine, sin) + `snc-sarl-db`; health check passing, migrations ran as release command. Root user not created yet. Mail live. No off-Fly backup yet. |
+| main | SPEC v0.15 (v0.13 bills groundwork; v0.14-v0.15 weekly event series, edit/cancel scope, repeat n weeks). FINDINGS open: F3, F4 (frontend, cosmetic). |
+| backend | Bills ops, `listBanks`, bank fields and pay-QR still 501. **Unmerged:** 3 commits on `backend` (series v0.14, NFC/vi-VN names, repeat v0.15), no PR yet. |
+| frontend | No bills or payment-method screens. **Uncommitted:** series / repeat UI (13 files) on `frontend`, not on main. |
+| infra | `https://snc.sarl` deployed from `a1bb9ad` (pre-series). Root created; root has signed in with OTP (no password, events or invites yet). Mail live. Daily Drive backup + restore drill done (`deploy/README.md`). |
 
 ## Phase 0: close the events iteration (before bills code lands)
 
+
 Its "done when" is not met until real people use it.
 
-1. ~~**First deploy**~~ done 2026-12-06. Remaining: `snc.admin create-root`, then the smoke test. Originally: from main: `fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile --ha=false .`, then
-   `snc.admin create-root`. Smoke test: OTP mail arrives (SPF/DKIM/DMARC pass), password sign-in, create event, join.
-2. Invite 2-3 real members on their phones (360 px check in a real browser, which no review has done yet).
-3. **Off-Fly backup before any money data exists**: nightly `pg_dump` from a scheduled Machine to the chosen
-   destination (D5), plus one restore drill into a scratch DB.
+1. ~~First deploy, create-root, OTP sign-in~~ done 2026-12-06.
+2. **Ship the series work**: backend opens a PR for its 3 commits; frontend commits and opens a PR for the series UI;
+   review both against v0.15, merge, then redeploy (`deploy/README.md`). Do this before branching for bills.
+3. Smoke test on prod: set a password, create a weekly event (4 weeks), join, edit "this and following".
+   Then invite 2-3 real members on their phones (first real 360 px check).
 4. Review follow-ups (LOW, from PR #2/#3 reviews):
    - backend: single `Set-Cookie` on `impersonateUser`; purge expired sessions / OTPs / ended impersonations;
      FastAPI `version` from the contract; dev DB password via `${SNC_DB_PASSWORD:-snc-dev-only}` (GitGuardian).
    - frontend: a 401 on a mutation (RSVP, event, invite actions) goes to `/login?next=` like loads do.
-5. Worktrees fast-forward `backend` / `frontend` to main (merge commits kept their SHAs).
+5. Frontend: F3 (full-bleed PNG icons) and F4 (inline SVG instead of U+FF0B) from FINDINGS.
+6. ~~Off-Fly backup~~ done 2026-12-06.
 
 ## Goal
 
