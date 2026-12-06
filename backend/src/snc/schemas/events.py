@@ -78,6 +78,7 @@ class EventSummary(ResponseModel):
     waitlist_count: Annotated[int, Field(ge=0)]
     cancelled_at: Timestamp | None
     my_rsvp: Rsvp | None
+    series_id: UUID | None
 
 
 class Event(EventSummary):

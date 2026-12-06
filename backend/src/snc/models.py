@@ -219,6 +219,7 @@ class Event(Base):
     __table_args__ = (
         CheckConstraint("capacity IS NULL OR capacity >= 1", name="capacity_positive"),
         Index(None, "starts_at"),
+        Index(None, "series_id", "starts_at"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -229,6 +230,8 @@ class Event(Base):
     location: Mapped[str] = mapped_column(Text)
     capacity: Mapped[int | None] = mapped_column(Integer)
     notes: Mapped[str] = mapped_column(Text, server_default="")
+    # SPEC §4 Series: weekly copies share it; null for a one-off.
+    series_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     cancelled_at: Mapped[datetime | None] = _ts_null()
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
