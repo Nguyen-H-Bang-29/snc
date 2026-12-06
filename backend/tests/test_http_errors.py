@@ -118,7 +118,7 @@ async def test_unknown_route_is_404_problem(client: AsyncClient) -> None:
 
 
 async def test_unimplemented_public_endpoint_is_501(client: AsyncClient) -> None:
-    resp = await client.post("/api/auth/otp/request", json={"email": "a@b.co"})
+    resp = await client.get("/api/invites/lookup/some-token")
 
     assert resp.status_code == 501
     assert resp.json()["code"] == "not_implemented"

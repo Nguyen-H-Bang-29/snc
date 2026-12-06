@@ -7,10 +7,11 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from snc import password_reset, tree
+from snc import otp, password_reset, tree
 from snc.auth import CurrentUser, end_sessions, issue_session
 from snc.db import DbSession
 from snc.errors import ApiError
+from snc.mail.deps import Mailer
 from snc.models import User
 from snc.routers._common import AppSettings, not_implemented
 from snc.schemas.common import UserRef
@@ -45,13 +46,18 @@ router = APIRouter()
     status_code=204,
     response_class=Response,
 )
-async def request_otp(body: OtpRequest, db: DbSession) -> None:
-    not_implemented()
+async def request_otp(body: OtpRequest, db: DbSession, mailer: Mailer) -> None:
+    await otp.request_code(db, mailer, body.email, body.invite_token)
 
 
 @router.post("/auth/otp/verify", tags=["auth"], operation_id="verifyOtp")
 async def verify_otp(body: OtpVerify, db: DbSession, response: Response) -> LoginResult:
-    not_implemented()
+    if not await otp.check_code(db, body.email, body.code):
+        await db.commit()  # keep the attempt count; the error below would roll it back
+        raise ApiError(400, "otp_invalid")
+    result = await otp.sign_in_or_join(db, body.email, body.invite_token)
+    await issue_session(db, response, result.user.id)
+    return LoginResult(me=Me.from_user(result.user), is_new=result.is_new)
 
 
 @router.get(

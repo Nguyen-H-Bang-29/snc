@@ -24,6 +24,8 @@ uv run alembic check                  # models ↔ migrations drift
   invites · `tokens.py` random token + SHA-256 at rest
 - `passwords.py` Argon2id hash/verify (+ `*_async`, threadpool) and NIST policy; tests patch
   `passwords.PARAMS = TEST_PARAMS` · `password_reset.py` manager-issued links (SPEC §4)
+- `otp.py` email codes (SPEC §4 OTP): request/verify, invite redemption on first login
+- `admin.py` operator CLI: `uv run python -m snc.admin create-root EMAIL NAME` (fresh DB only)
 - `data/` package data (common-password list; provenance in `data/README.md`)
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)
 - `models.py` ORM (SPEC §5) · `schemas/` wire models (mirror `components.schemas`)
