@@ -8,6 +8,9 @@ Rules implemented here:
   have accounts (otherwise only real accounts would ever hit the limit).
 - A code is *sent* only to an active user's email, or to anyone holding a valid invite.
 - Only the newest live code for an email is accepted; requesting a new one supersedes the old.
+- Delivery (SPEC v0.10): the code is committed and the mail sent *after* the response
+  (``deliver``), so response time does not depend on eligibility. 503 ``email_unavailable``
+  only while the relay is known down (snc.mail.health), for every address alike.
 
 Codes are stored as SHA-256 over ``email:code`` (bound to the address). A 10^6 code space is
 brute-forceable offline from a DB dump, but such a code is useless after its ≤ 10 min TTL, so an
@@ -26,11 +29,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from sqlalchemy import delete, func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from snc.errors import ApiError
-from snc.mail.contract import EmailDeliveryError, EmailSender, mask_address
-from snc.mail.deps import delivery_problem
+from snc.mail.contract import EmailDeliveryError, EmailSender, OutgoingEmail, mask_address
+from snc.mail.health import RelayHealth
 from snc.mail.templates import otp_email
 from snc.models import EmailOtp, Invite, User
 from snc.tokens import hash_token
@@ -98,13 +102,31 @@ async def _enforce_send_limit(db: AsyncSession, email: str, now: datetime) -> No
         raise ApiError(429, "rate_limited", headers={"Retry-After": str(retry)})
 
 
+@dataclass(frozen=True, slots=True)
+class PendingSend:
+    """A committed code whose mail still has to go out (see ``deliver``)."""
+
+    otp_id: int
+    email: OutgoingEmail
+
+
 async def request_code(
-    db: AsyncSession, sender: EmailSender, email: str, invite_token: str | None
-) -> None:
-    """Record a code and mail it if the address is eligible. Raises 429, or 503
-    ``email_unavailable`` on a transient relay failure (the caller's transaction then rolls
-    back, so the row is not kept and the send budget is not consumed)."""
+    db: AsyncSession, health: RelayHealth, email: str, invite_token: str | None
+) -> PendingSend | None:
+    """Record a code; return the mail to send after the response if the address is eligible.
+
+    Raises 503 ``email_unavailable`` while the relay is known down (checked first, so it never
+    depends on the address) and 429 past the per-email limit.
+    """
     now = datetime.now(UTC)
+    retry = health.retry_after(now)
+    if retry is not None:
+        raise ApiError(
+            503,
+            "email_unavailable",
+            "Email delivery is temporarily unavailable.",
+            headers={"Retry-After": str(retry)},
+        )
     await _lock_email(db, email)
     await _enforce_send_limit(db, email, now)
 
@@ -118,18 +140,40 @@ async def request_code(
     db.add(row)
     await db.flush()
     if not eligible:
-        return  # row kept: counts toward the limit; nobody knows the code
+        return None  # row kept: counts toward the limit; nobody knows the code
+    ttl_minutes = int(OTP_TTL.total_seconds() // 60)
+    return PendingSend(otp_id=row.id, email=otp_email(email, code, ttl_minutes=ttl_minutes))
+
+
+async def deliver(
+    pending: PendingSend,
+    sender: EmailSender,
+    health: RelayHealth,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Background half of ``request_code``; never raises (nobody is waiting for it).
+
+    Transient failure (after the sender's own retries): feed the breaker and delete the row, so
+    the failed send does not consume the budget. Permanent rejection: the relay is up, the
+    mailbox is not; log it and keep the row.
+    """
+    who = mask_address(pending.email.to)
     try:
-        await sender.send(otp_email(email, code, ttl_minutes=int(OTP_TTL.total_seconds() // 60)))
+        await sender.send(pending.email)
     except EmailDeliveryError as exc:
-        problem = delivery_problem(exc)
-        if problem is not None:
-            # SPEC §4: not kept, so the failed send does not consume the budget. Deleted
-            # explicitly rather than relying on the request's rollback.
-            await db.delete(row)
-            await db.flush()
-            raise problem from exc
-        log.warning("OTP to %s permanently rejected: %s", mask_address(email), exc)
+        if exc.permanent:
+            health.record_success()
+            log.warning("OTP to %s permanently rejected: %s", who, exc)
+            return
+        health.record_transient_failure(datetime.now(UTC))
+        log.warning("OTP to %s not delivered (relay unavailable): %s", who, exc)
+        try:
+            async with sessions() as s, s.begin():
+                await s.execute(delete(EmailOtp).where(EmailOtp.id == pending.otp_id))
+        except SQLAlchemyError:
+            log.exception("could not discard undelivered OTP row %d", pending.otp_id)
+        return
+    health.record_success()
 
 
 @dataclass(frozen=True, slots=True)

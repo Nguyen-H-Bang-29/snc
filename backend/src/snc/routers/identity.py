@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse, Response
 
 from snc import otp, password_reset, tree
 from snc.auth import CurrentUser, end_sessions, issue_session
 from snc.db import DbSession
 from snc.errors import ApiError
-from snc.mail.deps import Mailer
+from snc.mail.deps import BackgroundSessions, Mailer, Relay
 from snc.models import User
 from snc.routers._common import AppSettings, not_implemented
 from snc.schemas.common import UserRef
@@ -46,8 +46,19 @@ router = APIRouter()
     status_code=204,
     response_class=Response,
 )
-async def request_otp(body: OtpRequest, db: DbSession, mailer: Mailer) -> None:
-    await otp.request_code(db, mailer, body.email, body.invite_token)
+async def request_otp(
+    body: OtpRequest,
+    db: DbSession,
+    mailer: Mailer,
+    relay: Relay,
+    sessions: BackgroundSessions,
+    background: BackgroundTasks,
+) -> None:
+    # Background tasks run after the response, and DbSession commits before it (scope="function"),
+    # so the code row exists before its mail can arrive.
+    pending = await otp.request_code(db, relay, body.email, body.invite_token)
+    if pending is not None:
+        background.add_task(otp.deliver, pending, mailer, relay, sessions)
 
 
 @router.post("/auth/otp/verify", tags=["auth"], operation_id="verifyOtp")

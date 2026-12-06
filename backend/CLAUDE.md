@@ -47,7 +47,8 @@ uv run alembic check                  # models ↔ migrations drift
   `tests.fakes.MemoryEmailSender` via `app.dependency_overrides[get_email_sender]`.
 - 5xx: unhandled → 500 `internal_error`; DB outage (SQLSTATE 08/53/57, refused connect) → 503
   `service_unavailable`. `DbSession` uses `scope="function"` so COMMIT failures reach the client.
-  OTP send: `mail.deps.delivery_problem()` (transient → 503 `email_unavailable`, permanent → 204).
+  OTP mail goes out after the response (`otp.deliver` via `BackgroundTasks`); 503 `email_unavailable`
+  only while `mail.health.RelayHealth` says the relay is down (SPEC v0.10 §4 Delivery).
 - Never log subjects/bodies (OTP codes) or full addresses; use `mask_address`.
 
 ## Integrations & environment (state as of 2026-12-06)

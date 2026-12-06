@@ -21,11 +21,12 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
 from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from snc import otp
 from snc.mail.contract import EmailDeliveryError
-from snc.mail.deps import get_email_sender
+from snc.mail.deps import get_background_sessions, get_email_sender
+from snc.mail.health import FAILURES_TO_OPEN, RelayHealth
 from snc.models import EmailOtp, Invite, User
 from snc.settings import SESSION_COOKIE
 from tests.factories import make_session, make_user
@@ -53,13 +54,31 @@ async def tree(db: AsyncSession) -> Tree:
 
 
 @pytest.fixture
-def outbox(app: FastAPI) -> Iterator[MemoryEmailSender]:
+def relay(app: FastAPI) -> Iterator[RelayHealth]:
+    """Fresh breaker per test (the app, and so app.state, lives for the whole session)."""
+    saved: RelayHealth = app.state.relay_health
+    app.state.relay_health = RelayHealth()
+    try:
+        yield app.state.relay_health
+    finally:
+        app.state.relay_health = saved
+
+
+@pytest.fixture
+def outbox(app: FastAPI, db: AsyncSession, relay: RelayHealth) -> Iterator[MemoryEmailSender]:
+    """Background sends land here. httpx's ASGITransport returns only after the app's background
+    tasks finish, so tests can inspect the outbox right after the request."""
     sender = MemoryEmailSender()
+    background = async_sessionmaker(
+        bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
     app.dependency_overrides[get_email_sender] = lambda: sender
+    app.dependency_overrides[get_background_sessions] = lambda: background
     try:
         yield sender
     finally:
         app.dependency_overrides.pop(get_email_sender, None)
+        app.dependency_overrides.pop(get_background_sessions, None)
 
 
 def _code(outbox: MemoryEmailSender, to: str) -> str:
@@ -315,23 +334,55 @@ async def test_requests_older_than_an_hour_do_not_count(
     assert (await _request(api, tree.a.email)).status_code == 204
 
 
-# ---------------------------------------------------------------- delivery failures
-async def test_transient_relay_failure_is_503_and_keeps_no_row(
+# ---------------------------------------------------------------- delivery (SPEC v0.10)
+async def _rows(db: AsyncSession, email: str) -> int | None:
+    return await db.scalar(select(func.count()).where(EmailOtp.email == email))
+
+
+async def test_transient_failure_is_silent_and_refunds_the_budget(
     api: AsyncClient, db: AsyncSession, tree: Tree, outbox: MemoryEmailSender
 ) -> None:
     outbox.fail_next.append(EmailDeliveryError("down", permanent=False))
 
     resp = await _request(api, tree.a.email)
 
-    assert resp.status_code == 503
-    assert resp.json()["code"] == "email_unavailable"
-    assert int(resp.headers["Retry-After"]) > 0
-    kept = select(func.count()).where(EmailOtp.email == tree.a.email)
-    assert await db.scalar(kept) == 0
+    assert resp.status_code == 204
+    assert outbox.outbox == []
+    assert await _rows(db, tree.a.email) == 0
 
 
-async def test_permanent_rejection_still_returns_204(
-    api: AsyncClient, tree: Tree, outbox: MemoryEmailSender
+async def test_permanent_rejection_keeps_the_row(
+    api: AsyncClient, db: AsyncSession, tree: Tree, outbox: MemoryEmailSender
 ) -> None:
     outbox.rejected.add(tree.a.email)
     assert (await _request(api, tree.a.email)).status_code == 204
+    assert await _rows(db, tree.a.email) == 1
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["member", "unknown"])
+async def test_known_down_relay_is_503_for_every_email(
+    api: AsyncClient, tree: Tree, outbox: MemoryEmailSender, *, known: bool
+) -> None:
+    outbox.fail_next.extend(
+        EmailDeliveryError("down", permanent=False) for _ in range(FAILURES_TO_OPEN)
+    )
+    for _ in range(FAILURES_TO_OPEN):
+        assert (await _request(api, tree.a.email)).status_code == 204
+
+    resp = await _request(api, tree.b.email if known else NEWCOMER)
+
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "email_unavailable"
+    assert 1 <= int(resp.headers["Retry-After"]) <= 300
+
+
+async def test_relay_recovers_after_a_successful_probe(
+    api: AsyncClient, tree: Tree, outbox: MemoryEmailSender, relay: RelayHealth
+) -> None:
+    long_ago = datetime.now(UTC) - timedelta(minutes=10)
+    for _ in range(FAILURES_TO_OPEN):
+        relay.record_transient_failure(long_ago)  # window passed: half-open
+
+    assert (await _request(api, tree.a.email)).status_code == 204
+    assert outbox.last_to(tree.a.email)
+    assert relay.retry_after(datetime.now(UTC)) is None

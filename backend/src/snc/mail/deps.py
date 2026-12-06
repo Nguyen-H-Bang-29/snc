@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from snc.errors import EMAIL_RETRY_AFTER_SECONDS, ApiError
-from snc.mail.contract import EmailDeliveryError, EmailSender
+from snc.mail.contract import EmailSender
+from snc.mail.health import RelayHealth
 from snc.mail.smtp import SmtpConfig, SmtpEmailSender
 from snc.settings import Settings
 
@@ -29,19 +30,18 @@ def get_email_sender(request: Request) -> EmailSender:
     return sender
 
 
+def get_relay_health(request: Request) -> RelayHealth:
+    health: RelayHealth = request.app.state.relay_health
+    return health
+
+
+def get_background_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
+    """Sessions for work that runs after the response (the request's own session is closed by
+    then). Tests override it to join their rolled-back connection."""
+    factory: async_sessionmaker[AsyncSession] = request.app.state.sessionmaker
+    return factory
+
+
 Mailer = Annotated[EmailSender, Depends(get_email_sender)]
-
-
-def delivery_problem(exc: EmailDeliveryError) -> ApiError | None:
-    """SPEC §4 OTP delivery rule: a transient relay failure becomes 503 ``email_unavailable``
-    (the caller must not keep the OTP row, so the send budget is not consumed); a permanent
-    rejection returns ``None`` and the caller answers 204 as usual, so it cannot reveal
-    whether an address has an account."""
-    if exc.permanent:
-        return None
-    return ApiError(
-        503,
-        "email_unavailable",
-        "Email delivery is temporarily unavailable.",
-        headers={"Retry-After": str(EMAIL_RETRY_AFTER_SECONDS)},
-    )
+Relay = Annotated[RelayHealth, Depends(get_relay_health)]
+BackgroundSessions = Annotated[async_sessionmaker[AsyncSession], Depends(get_background_sessions)]

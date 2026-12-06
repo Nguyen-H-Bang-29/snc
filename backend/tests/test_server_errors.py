@@ -14,8 +14,6 @@ from sqlalchemy import exc as sa_exc
 
 from snc.db import DbSession, get_session
 from snc.errors import is_transient_db_error
-from snc.mail.contract import EmailDeliveryError
-from snc.mail.deps import delivery_problem
 from snc.main import create_app
 from snc.settings import SESSION_COOKIE
 from tests.conftest import make_settings
@@ -116,21 +114,6 @@ def test_invalidated_connection_is_transient() -> None:
 
 def test_non_db_error_is_not_transient() -> None:
     assert is_transient_db_error(ValueError("x")) is False
-
-
-# ---------------------------------------------------------------- email delivery (SPEC §4 OTP)
-def test_transient_delivery_failure_maps_to_email_unavailable() -> None:
-    problem = delivery_problem(EmailDeliveryError("relay down", permanent=False))
-
-    assert problem is not None
-    assert (problem.status, problem.code) == (503, "email_unavailable")
-    assert problem.headers is not None
-    assert int(problem.headers["Retry-After"]) > 0
-
-
-def test_permanent_delivery_failure_is_silent() -> None:
-    # 550 unknown mailbox → caller still answers 204, so account existence never leaks.
-    assert delivery_problem(EmailDeliveryError("550", permanent=True)) is None
 
 
 async def test_commit_failure_is_reported_not_swallowed(boom_app: FastAPI) -> None:

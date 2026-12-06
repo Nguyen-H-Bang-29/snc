@@ -66,10 +66,9 @@ _DEFAULT_CODE: Final[dict[int, ProblemCode]] = {
 
 Loc = Sequence[str | int]
 
-# Retry-After hints (seconds, RFC 9110 §10.2.3). A DB blip (failover, restart) clears quickly;
-# a relay outage has already outlasted the SMTP sender's own retries, so back off longer.
+# Retry-After hint (seconds, RFC 9110 §10.2.3): a DB blip (failover, restart) clears quickly.
+# The email 503 computes its own from snc.mail.health.
 DB_RETRY_AFTER_SECONDS: Final = 5
-EMAIL_RETRY_AFTER_SECONDS: Final = 30
 
 # SQLSTATE classes that mean "the database is unavailable", not "this request is wrong"
 # (PostgreSQL Appendix A, https://www.postgresql.org/docs/16/errcodes-appendix.html):

@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from snc.db import make_engine, make_sessionmaker
 from snc.errors import install_error_handlers
 from snc.mail.deps import build_email_sender
+from snc.mail.health import RelayHealth
 from snc.middleware import RequireJsonForMutations
 from snc.routers import bills, events, identity
 from snc.settings import API_PREFIX, Settings, get_settings
@@ -44,6 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = cfg
     app.state.email_sender = build_email_sender(cfg)
+    app.state.relay_health = RelayHealth()
     install_error_handlers(app)
     app.add_middleware(RequireJsonForMutations, prefix=API_PREFIX)
     for module in (identity, events, bills):
