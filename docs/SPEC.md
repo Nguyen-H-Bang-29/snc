@@ -58,7 +58,7 @@ details, sign-out) live in **Me**.
 - **A8** Member sets or changes a password in Me (current password required once one is set).
 - **A9** Forgot password and no email: anyone who manages the member (§4 manage rule) creates a one-time reset
   link and sends it over Zalo/Messenger; the member opens it, sets a new password and is signed in. *2 taps.*
-- **A10** A manager helps a member hands-on (set up payment details, RSVP for someone without a phone): in **Me**,
+- **A10** A manager helps a member hands-on (RSVP or update a profile for someone without a phone): in **Me**,
   from the member tree, they pick a node they manage and tap **Xem với tư cách …**, then use the app as that member.
   Every screen shows a banner "Đang xem với tư cách <tên> · Thoát"; **Thoát** ends it and returns to their own
   account. The member can see in Me who acted as them and when. *2 taps in, 1 tap out.*
@@ -153,7 +153,9 @@ themselves, an ancestor or a peer) and an active target (a cut member: 403 `forb
 `__Host-snc_impersonator` (same attributes and lifetime as a normal session cookie, so **Thoát** still works
 after the 1 h lapses). Every request on that session re-checks `active(target)` **and**
 `manages(actor, target)`, so cutting the actor or the target ends it at once. While impersonating, `setPassword`,
-`createPasswordReset`, `logout` and a nested `impersonate` return 403 `impersonation_forbidden`; everything else acts
+`createPasswordReset`, `logout`, a nested `impersonate` and any change to the member's payment details
+(`updateMe` with `bank`, `putPayQr`, `deletePayQr`) return 403 `impersonation_forbidden`, so a manager can never
+redirect a member's incoming payments; everything else acts
 as the target, and `Me.impersonated_by` names the actor so the UI shows the banner. `POST /auth/impersonation/end`
 needs only the impersonator cookie (so it also works after the 1 h expiry): it deletes the impersonation session,
 stamps `ended_at`, restores the actor's cookie and returns the actor's `Me`; 401 if the actor's own session is gone
