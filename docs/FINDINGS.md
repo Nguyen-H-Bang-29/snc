@@ -14,15 +14,26 @@ Rules
 
 ## Open
 
-### F9 · frontend · new upload error `qr_not_found` (SPEC v0.17, openapi 0.17.0) (2026-12-06)
-- **From** backend · **Owner** frontend
-- **Evidence** `PUT /me/pay-qr` now answers 422 `qr_not_found` when the image has no readable QR code (e.g. the
-  app icon was uploaded as a QR on the dev DB today). On success the stored image is only the QR, square and
-  straightened, so `pay_qr_url` no longer shows the bank name or account holder from a screenshot.
-- **Expected** Regenerate types; map `qr_not_found` in `src/lib/api/messages.ts` to Vietnamese copy, e.g.
-  "Không tìm thấy mã QR trong ảnh. Hãy chọn ảnh chụp rõ mã QR." The preview after upload should use the
-  returned `pay_qr_url`, not the local file, so the member sees what payers will see.
-- **Meanwhile** Until mapped, the generic 422 message shows.
+### F11 · frontend · groups: show the group name (SPEC v0.18, openapi 0.18.0) (2026-12-06)
+- **From** main · **Owner** frontend
+- **Evidence** openapi 0.18.0 adds `GroupRef {id, name}` as the required `Me.group` and `InvitePublic.group`.
+- **Expected** Regenerate types. The invite landing page (`/i/[token]`) says who invites you **to which group**;
+  Me shows the group name. Nothing else changes: every list is already scoped by the server.
+- **Meanwhile** Nothing breaks until the backend sends the new fields.
+
+### F10 · backend · groups: isolation, per-group bill numbers, create-group (SPEC v0.18 §4 Groups) (2026-12-06)
+- **From** main · **Owner** backend
+- **Contract** SPEC v0.18 §4 *Groups* and *Bill numbers*, §5, §8; openapi 0.18.0 (`GroupRef`, `Me.group`,
+  `InvitePublic.group`, Conventions).
+- **Expected**
+  - Migration: `groups` table; one group (name from an argument or "SNC") for the existing tree; `group_id`
+    on users/events/bills filled from it; `last_bill_no` = max(`bills.no`); `unique(group_id, no)` replaces
+    the global sequence. Indexes on `group_id` (events with `starts_at`).
+  - Scope every listing and every id lookup to the caller's group; a foreign id behaves exactly like an unknown
+    one (404, or 422 for body ids such as bill participants).
+  - Isolation test matrix: a member of group B against group A's ids for every operation that takes one.
+  - `snc.admin create-root` becomes `create-group --name --root-email --root-name`.
+- **Meanwhile** Land it after the bills PR, which is where most of the new query sites are.
 
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
@@ -47,7 +58,21 @@ Rules
   - **Temporary token:** `~/.config/snc-cf-bootstrap` is deleted (checked 2026-12-06). Bang: confirm the
     bootstrap token itself is revoked in the Cloudflare dashboard (no remaining token can list tokens).
 
+## Resolved
+
+### F9 · frontend · new upload error `qr_not_found` (SPEC v0.17, openapi 0.17.0) (2026-12-06)
+- **Resolved** frontend `bf99628` (PR #7): `qr_not_found` mapped in `messages.ts`; after saving, the page shows the returned `pay_qr_url` with "Đã lưu. Đây là mã người trả sẽ quét."; e2e covers both.
+- **From** backend · **Owner** frontend
+- **Evidence** `PUT /me/pay-qr` now answers 422 `qr_not_found` when the image has no readable QR code (e.g. the
+  app icon was uploaded as a QR on the dev DB today). On success the stored image is only the QR, square and
+  straightened, so `pay_qr_url` no longer shows the bank name or account holder from a screenshot.
+- **Expected** Regenerate types; map `qr_not_found` in `src/lib/api/messages.ts` to Vietnamese copy, e.g.
+  "Không tìm thấy mã QR trong ảnh. Hãy chọn ảnh chụp rõ mã QR." The preview after upload should use the
+  returned `pay_qr_url`, not the local file, so the member sees what payers will see.
+- **Meanwhile** Until mapped, the generic 422 message shows.
+
 ### F7 · frontend · static QR moves to a media URL (SPEC v0.16, openapi 0.16.0) (2026-12-06)
+- **Resolved** frontend `bf99628` (PR #7): types from openapi 0.17.0; `<img>` straight from `pay_qr_url` / `image_url`, no cache-busting; Vite proxies `/media`. Live: upload → `/media/pay-qr/…png` served 200 via :5173.
 - **From** backend · **Owner** frontend
 - **Evidence** openapi 0.16.0:
   - `Me.has_pay_qr` is replaced by `Me.pay_qr_url`, an absolute URI or null.
@@ -66,6 +91,7 @@ Rules
 - **Meanwhile** Until the backend PR lands, the old fields keep working.
 
 ### F4 · frontend · fullwidth plus may render with a CJK fallback font (2026-12-06)
+- **Resolved** frontend `bf99628` (PR #7): lucide SVG icons replace `＋ ‹ › −`; `static/icon.svg` draws the "S" as a path.
 - **From** backend · **Owner** frontend
 - **Evidence** `src/routes/+page.svelte:39-40` use `＋` (U+FF0B FULLWIDTH PLUS SIGN). The system stack
   (`tokens.css` `--font`) has no CJK face, so Android/Windows pick a fallback (Noto Sans CJK, Yu Gothic…)
@@ -77,6 +103,7 @@ Rules
 - **Meanwhile** Cosmetic only; a11y labels are correct.
 
 ### F3 · frontend · PNG app icons have transparent corners (2026-12-06)
+- **Resolved** frontend `bf99628` (PR #7): `scripts/gen-icons.mjs` renders full-bleed opaque PNGs (corner pixel = #14532d); the SVG favicon stays rounded.
 - **From** backend · **Owner** frontend
 - **Evidence** Pixel (0,0) and (2,2) are RGBA `(0,0,0,0)` in `static/icon-180.png`, `icon-192.png` and
   `icon-512.png` (the rounded rect is baked in). iOS fills transparency in `apple-touch-icon` with black, so
@@ -86,9 +113,6 @@ Rules
 - **Expected** Full-bleed square PNGs (no rounding, no alpha) for 180 and the maskable 512; keep the
   rounded SVG for the favicon if wanted.
 - **Meanwhile** Only visible after "Add to Home Screen".
-
-
-## Resolved
 
 ### F6 · main/contract · repeating takes one tap per week, and duplicates inside a series (2026-12-06)
 - **Resolved** SPEC v0.15 §4 *Series* / B2 (contract); backend implementation follows. Decisions: `weeks` is any
