@@ -1,4 +1,4 @@
-"""Gatherings and RSVPs (SPEC §3 B1-B9, §4 *RSVP*).
+"""Gatherings and RSVPs (SPEC §3 B1-B9, §4 *Series*, *RSVP*).
 
 Waitlist rule (B4): when room appears (a leave, fewer guests, more capacity) waitlisted entries are
 promoted in join order, *skipping entries that don't fit* (first-fit), so one large group never
@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Final, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, func, select
@@ -36,6 +36,7 @@ LOCAL_TZ: Final = ZoneInfo("Asia/Ho_Chi_Minh")
 WEEK: Final = timedelta(days=7)
 
 Scope = Literal["upcoming", "past"]
+EditScope = Literal["this", "following"]  # SPEC §4 Series
 RsvpStatus = Literal["going", "waitlist", "left"]
 
 
@@ -221,9 +222,17 @@ class EventFields:
 
 
 async def create(
-    db: AsyncSession, caller: Caller, fields: EventFields, *, repeat_weeks: int
+    db: AsyncSession,
+    caller: Caller,
+    fields: EventFields,
+    *,
+    repeat_weeks: int,
+    series_id: UUID | None = None,
 ) -> Event:
-    """B1: the event plus ``repeat_weeks`` independent weekly copies, in one transaction."""
+    """B1: the event plus ``repeat_weeks`` weekly copies, in one transaction. Copies share a new
+    series id (SPEC §4 Series) unless ``series_id`` is given."""
+    if series_id is None and repeat_weeks > 0:
+        series_id = uuid4()
     now = datetime.now(UTC)
     copies = [
         Event(
@@ -234,6 +243,7 @@ async def create(
             location=fields.location,
             capacity=fields.capacity,
             notes=fields.notes,
+            series_id=series_id,
             created_at=now,
             updated_at=now,
         )
@@ -244,37 +254,82 @@ async def create(
     return copies[0]
 
 
+async def _following(db: AsyncSession, caller: Caller, event: Event) -> list[Event]:
+    """SPEC §4 Series ``following`` beyond ``event`` itself: later, open events of its series
+    hosted by the caller, locked in start order."""
+    if event.series_id is None:
+        return []
+    rows = await db.execute(
+        select(Event)
+        .where(
+            Event.series_id == event.series_id,
+            Event.starts_at > event.starts_at,
+            Event.host_id == caller.user_id,
+            Event.cancelled_at.is_(None),
+        )
+        .order_by(Event.starts_at, Event.id)
+        .with_for_update()
+    )
+    return list(rows.scalars())
+
+
 async def update(
-    db: AsyncSession, caller: Caller, event_id: UUID, changes: dict[str, object]
+    db: AsyncSession,
+    caller: Caller,
+    event_id: UUID,
+    changes: dict[str, object],
+    *,
+    scope: EditScope = "this",
 ) -> Event:
-    """B9 edit. Raising or clearing capacity promotes; lowering it never demotes anyone."""
+    """B9 edit. Raising or clearing capacity promotes; lowering it never demotes anyone.
+    ``following`` applies ``starts_at`` to later events as the shift from this event's old start."""
     event = await get(db, event_id, lock=True)
     _require_host(event, caller)
     _require_open(event)
-    for name, value in changes.items():
-        setattr(event, name, value)
-    event.updated_at = datetime.now(UTC)
+    later = await _following(db, caller, event) if scope == "following" else []
+    shift = None
+    if "starts_at" in changes:
+        new_start = changes["starts_at"]
+        if not isinstance(new_start, datetime):  # EventPatch makes it a Timestamp
+            raise TypeError("starts_at must be a datetime")
+        shift = new_start - event.starts_at
+    others = {k: v for k, v in changes.items() if k != "starts_at"}
+    now = datetime.now(UTC)
+    for target in [event, *later]:
+        for name, value in others.items():
+            setattr(target, name, value)
+        if shift is not None:
+            target.starts_at += shift
+        target.updated_at = now
     await db.flush()
-    await promote(db, event)
+    for target in [event, *later]:
+        await promote(db, target)
     return event
 
 
-async def cancel(db: AsyncSession, caller: Caller, event_id: UUID) -> Event:
-    """B9 cancel: host only, idempotent; the event stays listed, marked."""
+async def cancel(
+    db: AsyncSession, caller: Caller, event_id: UUID, *, scope: EditScope = "this"
+) -> Event:
+    """B9 cancel: host only, idempotent; the events stay listed, marked."""
     event = await get(db, event_id, lock=True)
     _require_host(event, caller)
-    if event.cancelled_at is None:
-        now = datetime.now(UTC)
-        event.cancelled_at = now
-        event.updated_at = now
-        await db.flush()
+    later = await _following(db, caller, event) if scope == "following" else []
+    now = datetime.now(UTC)
+    for target in [event, *later]:
+        if target.cancelled_at is None:
+            target.cancelled_at = now
+            target.updated_at = now
+    await db.flush()
     return event
 
 
 async def repeat(db: AsyncSession, caller: Caller, event_id: UUID) -> Event:
-    """B2: copy shifted +7 days, empty roster, caller is the host. Works on cancelled events too
-    (repeating last week's cancelled game is a normal thing to want)."""
-    src = await get(db, event_id)
+    """B2: copy shifted +7 days, empty roster, caller is the host, in the source's series (the
+    source gets one first if it has none; the row lock keeps two repeats from minting two).
+    Works on cancelled events too (repeating last week's cancelled game is a normal thing)."""
+    src = await get(db, event_id, lock=True)
+    if src.series_id is None:
+        src.series_id = uuid4()
     return await create(
         db,
         caller,
@@ -287,6 +342,7 @@ async def repeat(db: AsyncSession, caller: Caller, event_id: UUID) -> Event:
             notes=src.notes,
         ),
         repeat_weeks=0,
+        series_id=src.series_id,
     )
 
 
