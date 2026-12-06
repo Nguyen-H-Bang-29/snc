@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.18** (2026-12-06: one deployment can hold several separate invite trees ("groups"), an
+Status: **draft v0.19** (2026-12-06: cancelled events leave home, its list and its calendar: `listEvents`
+no longer returns them; opened by link they still show, marked;
+v0.18: one deployment can hold several separate invite trees ("groups"), an
 operator-only notion that members never see; every operation stays inside the caller's tree;
 v0.17: a static QR upload must contain a readable QR code (else 422
 `qr_not_found`); the server keeps only the QR, straightened and cropped;
@@ -32,7 +34,8 @@ without them knowing about each other (§4 Groups); to a member there is only th
 
 Design principle: every primary action is ≤ 2 taps from home. Home shows only the frequent
 things: create event / bill, *what you owe* (with Trả), a month calendar of upcoming events and the
-event list (tap a day to filter). Secondary use cases (bills list, member tree, invites, payment
+event list (tap a day to filter). Cancelled events appear nowhere on home: not in the list, the calendar or
+the recent events. Secondary use cases (bills list, member tree, invites, payment
 details, sign-out) live in **Me**.
 
 ### Decisions (locked)
@@ -96,7 +99,8 @@ details, sign-out) live in **Me**.
 - **B6** *(Deferred: RSVP cutoff and late-leave flag, see §8.)*
 - **B7** Share button produces text with link, time, place, roster, open spots.
 - **B8** Download `.ics` for an event (DTSTART only; no end time this iteration).
-- **B9** Host edits or cancels an event; cancelled events stay visible, marked. In a series, Edit and Cancel
+- **B9** Host edits or cancels an event. A cancelled event disappears from home (list, calendar dots, recent
+  events) for everyone; opened by its link (shared, or from a bill) it still shows, marked **Đã huỷ**. In a series, Edit and Cancel
   first ask **Chỉ buổi này** (default) / **Buổi này và các buổi sau**. *+1 tap.*
 - **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests;
   the host is the creditor.

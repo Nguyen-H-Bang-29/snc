@@ -14,6 +14,20 @@ Rules
 
 ## Open
 
+### F11 · backend + frontend · cancelled events leave home (SPEC v0.19 B9, openapi 0.19.0) (2026-12-06)
+- **From** main · **Owner** backend (filter), frontend (cleanup)
+- **Contract** SPEC v0.19 §1 Product, B9; openapi `listEvents` description, `cancelEvent` summary. No schema
+  change, no migration.
+- **Expected**
+  - **Backend:** `listEvents` (both scopes) returns no event with `cancelled_at` set, so pages stay full and the
+    cursor skips them. `getEvent` is unchanged: a cancelled event still loads by id, marked. Test: cancel one
+    event of a series (`this` and `following`), then neither scope lists it and `getEvent` still returns it.
+  - **Frontend:** regenerate `schema.d.ts`. Home (list, calendar dots, "Vừa diễn ra") must show no cancelled
+    event; the client-side filter in `src/lib/events.ts:36` becomes redundant but harmless. The event page keeps
+    its **Đã huỷ** state (`RsvpPanel.svelte:53`, `eventShare.ts:22`). Also make the home view drop a cancelled
+    event right after the host cancels it (no stale card on going back).
+- **Meanwhile** production still lists cancelled events on home, marked.
+
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
 - **Done** (by the backend session, with Bang's temporary token, 2026-12-06)
