@@ -1,0 +1,38 @@
+# API + SPA app. Deploy from the repo root: see deploy/README.md.
+app = "snc-sarl"
+primary_region = "sin"
+
+[deploy]
+  release_command = "alembic upgrade head"
+  strategy = "immediate"  # single machine; no rolling overlap needed
+
+[env]
+  SNC_PUBLIC_BASE_URL = "https://snc.sarl"
+  SNC_CLIENT_IP_HEADER = "fly-client-ip"
+  SNC_MAIL_FROM = "SNC <no-reply@mail.snc.sarl>"
+  # Secrets (fly secrets): SNC_DATABASE_URL, SNC_SMTP_URL
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Always on, exactly one machine: per-IP / per-account limits, relay health and pending
+  # OTP sends live in process memory (SPEC §4). Never scale past 1 without moving them to PG.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 50
+    hard_limit = 100
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/"  # SPA shell; no DB round trip
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"  # Argon2id uses 64 MiB per concurrent hash (SPEC §4)

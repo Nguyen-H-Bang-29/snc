@@ -1,0 +1,22 @@
+# Self-run Postgres 16 (SPEC v0.11 §1/§7). Private network only: no services section, so
+# nothing is exposed publicly; the API reaches it at snc-sarl-db.internal:5432.
+app = "snc-sarl-db"
+primary_region = "sin"
+
+[build]
+  image = "postgres:16-bookworm"  # contrib (ltree, citext) included
+
+[env]
+  POSTGRES_USER = "snc"
+  POSTGRES_DB = "snc"
+  PGDATA = "/var/lib/postgresql/data/pgdata"  # subdir: the volume root has lost+found
+  TZ = "UTC"
+  # Secret: POSTGRES_PASSWORD
+
+[mounts]
+  source = "pgdata"
+  destination = "/var/lib/postgresql/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
