@@ -17,6 +17,7 @@ from snc.middleware import RequireJsonForMutations
 from snc.ratelimit import SlidingWindow
 from snc.routers import bills, events, identity
 from snc.settings import API_PREFIX, IP_LIMIT, IP_WINDOW_SECONDS, Settings, get_settings
+from snc.spa import SpaFiles
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -55,6 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequireJsonForMutations, prefix=API_PREFIX)
     for module in (identity, events, bills):
         app.include_router(module.router, prefix=API_PREFIX)
+    if cfg.spa_dir is not None:  # mounted last: API routes always win
+        app.mount("/", SpaFiles(cfg.spa_dir, API_PREFIX), name="spa")
     return app
 
 

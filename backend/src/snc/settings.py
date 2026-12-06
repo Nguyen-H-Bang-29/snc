@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final, Literal
 
-from pydantic import Field, PostgresDsn, SecretStr
+from pydantic import DirectoryPath, Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SESSION_COOKIE: Final = "__Host-snc_session"
@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     client_ip_header: Literal["", "fly-client-ip"] = Field(
         default="",
         description="Header holding the client IP (SPEC §4 Per-IP limit); empty = TCP peer.",
+    )
+    spa_dir: DirectoryPath | None = Field(
+        default=None,
+        description="SvelteKit adapter-static build to serve at / (SPEC §7); unset = API only.",
     )
     debug: bool = False
 

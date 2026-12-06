@@ -29,6 +29,9 @@ uv run alembic check                  # models ↔ migrations drift
 - `otp.py` email codes (SPEC §4 OTP): request/verify, invite redemption on first login
 - `ratelimit.py` in-process sliding window · `client_ip.py` client IP (`SNC_CLIENT_IP_HEADER`) and
   the `ip_budget` route dependency (SPEC v0.11 per-IP limit); tests get a fresh budget per client fixture
+- `events.py` gatherings + RSVPs; `first_fit` is the pure B4 waitlist rule (Hypothesis-tested);
+  every RSVP mutation locks the event row · `ics.py` RFC 5545 export · `balances.py` home C5
+- `spa.py` serves the SPA build when `SNC_SPA_DIR` is set (200.html fallback, immutable `_app/immutable`)
 - `admin.py` operator CLI: `uv run python -m snc.admin create-root EMAIL NAME` (fresh DB only)
 - `data/` package data (common-password list; provenance in `data/README.md`)
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)
@@ -41,7 +44,9 @@ uv run alembic check                  # models ↔ migrations drift
 - `tests/test_contract.py` fails if a route/operationId/success status diverges from
   `docs/openapi.yaml`. Fix the code, or propose a spec change on `main` — never edit the spec here.
 - `not_implemented()` (501) is scaffolding; it is not in the contract and must not ship.
-- Request models: `RequestModel` (strict, extra=forbid). Optional-vs-null matters on PATCH:
+- Request models: `RequestModel` (strict, extra=forbid). FastAPI validates the parsed dict in
+  Python mode, so timestamps/UUIDs in bodies must be `Timestamp` / `WireUuid` (`Strict(False)`).
+  Every mutation, DELETE included, needs `Content-Type: application/json` (SPEC §6). Optional-vs-null matters on PATCH:
   use `model_fields_set`.
 - Enumerations are `text` + `CHECK`, not PG enums. `bill_log` is append-only via trigger.
 - Every connection runs with `timezone=UTC`; `Timestamp` rejects naive input and emits UTC.
