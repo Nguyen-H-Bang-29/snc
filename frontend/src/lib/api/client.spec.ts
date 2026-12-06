@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, isProblem, section, unwrap } from './client';
+import { ApiError, isProblem, section, unwrap, withJsonContentType } from './client';
 
 const problem = {
 	type: 'about:blank',
@@ -75,5 +75,19 @@ describe('section', () => {
 
 	it('rethrows non-API errors', async () => {
 		await expect(section(Promise.reject(new TypeError('x')))).rejects.toBeInstanceOf(TypeError);
+	});
+});
+
+describe('withJsonContentType', () => {
+	const url = 'http://localhost/api/events/e1/rsvp';
+	it('adds JSON content type to bodiless mutations', () => {
+		const r = withJsonContentType(new Request(url, { method: 'DELETE' }));
+		expect(r.headers.get('Content-Type')).toBe('application/json');
+		expect(r.method).toBe('DELETE');
+	});
+	it('leaves safe methods and explicit content types alone', () => {
+		expect(withJsonContentType(new Request(url)).headers.has('Content-Type')).toBe(false);
+		const typed = new Request(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' } });
+		expect(withJsonContentType(typed).headers.get('Content-Type')).toBe('text/plain');
 	});
 });

@@ -19,8 +19,8 @@
 		"test:unit": "vitest",
 		"test": "npm run test:unit -- --run && npm run test:e2e",
 		"test:e2e": "playwright install && playwright test",
-		"gen:api": "openapi-typescript ../docs/openapi.yaml -o src/lib/api/schema.d.ts",
-		"check:api": "openapi-typescript ../docs/openapi.yaml -o src/lib/api/schema.d.ts --check"
+		"gen:api": "openapi-typescript ../docs/openapi.yaml -o src/lib/api/schema.d.ts --default-non-nullable false",
+		"check:api": "openapi-typescript ../docs/openapi.yaml -o src/lib/api/schema.d.ts --default-non-nullable false --check"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

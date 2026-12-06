@@ -874,7 +874,7 @@ export interface components {
         InvitePlacement: "child" | "peer";
         InviteCreate: {
             /** @default child */
-            placement: components["schemas"]["InvitePlacement"];
+            placement?: components["schemas"]["InvitePlacement"];
         };
         InvitePublic: {
             inviter: components["schemas"]["UserRef"];
@@ -900,13 +900,13 @@ export interface components {
         EventFields: {
             title?: string;
             /** @default Cầu lông */
-            activity: string;
+            activity?: string;
             starts_at?: components["schemas"]["Timestamp"];
             location?: string;
             /** @description Max going units (members + guests); null = unlimited. */
             capacity?: number | null;
             /** @default  */
-            notes: string;
+            notes?: string;
         };
         EventCreate: components["schemas"]["EventFields"] & {
             /**
@@ -916,7 +916,7 @@ export interface components {
              * @default 0
              * @enum {integer}
              */
-            repeat_weeks: 0 | 4 | 8 | 12;
+            repeat_weeks?: 0 | 4 | 8 | 12;
         };
         EventPatch: components["schemas"]["EventFields"] & Record<string, never>;
         /** @enum {string} */
@@ -967,7 +967,7 @@ export interface components {
              * @description equal split only (1 + guests when prefilled from an event).
              * @default 1
              */
-            units: number;
+            units?: number;
             /** @description exact split only, required there. */
             amount_vnd?: components["schemas"]["Vnd"];
         };

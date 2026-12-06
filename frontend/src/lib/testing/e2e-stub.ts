@@ -23,6 +23,13 @@ export const me = (over: Record<string, unknown> = {}) => ({
 	...over
 });
 
+/** Mirrors the backend CSRF guard (SPEC §6): mutations without JSON content type get 415. */
+export function csrfRejected(req: Request): boolean {
+	if (['GET', 'HEAD', 'OPTIONS'].includes(req.method())) return false;
+	const type = (req.headers()['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+	return type !== 'application/json';
+}
+
 export interface Call {
 	method: string;
 	path: string;
@@ -43,6 +50,7 @@ export async function stubApi(page: Page, handler: Handler): Promise<Call[]> {
 			path,
 			body: req.postData() ? (req.postDataJSON() as unknown) : null
 		});
+		if (csrfRejected(req)) return route.fulfill(problem(415, 'unsupported_media_type'));
 		const res = handler(req);
 		if (res === undefined) return route.fulfill(problem(501, 'not_implemented'));
 		if (res.json === undefined) return route.fulfill({ status: res.status ?? 204 });

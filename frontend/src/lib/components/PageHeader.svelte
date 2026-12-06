@@ -2,14 +2,16 @@
 	interface Props {
 		title: string;
 		back?: string;
+		/** Pages whose content has its own <h1> (e.g. an event's title) demote this one. */
+		level?: 'h1' | 'p';
 	}
 
-	let { title, back = '/' }: Props = $props();
+	let { title, back = '/', level = 'h1' }: Props = $props();
 </script>
 
 <header>
 	<a href={back} class="back" aria-label="Quay lại">‹</a>
-	<h1>{title}</h1>
+	<svelte:element this={level} class="title">{title}</svelte:element>
 </header>
 
 <style>
@@ -29,7 +31,7 @@
 		color: var(--c-court);
 		text-decoration: none;
 	}
-	h1 {
+	.title {
 		margin: 0;
 		font-size: var(--text-lg);
 		font-weight: 800;

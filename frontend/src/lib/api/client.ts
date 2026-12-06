@@ -7,6 +7,22 @@ export type Problem = Schemas['Problem'];
 /** Same-origin API (SPEC §1 Hosting): the session cookie rides along; no CORS, no tokens in JS. */
 export const api = createClient<paths>({ baseUrl: '/api' });
 
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * SPEC §6 CSRF defence: the server 415s any mutation without `Content-Type: application/json`,
+ * including bodiless ones (leave, cancel, repeat, logout, revoke), which openapi-fetch would
+ * otherwise send with no Content-Type at all.
+ */
+export function withJsonContentType(request: Request): Request {
+	if (SAFE_METHODS.has(request.method) || request.headers.has('Content-Type')) return request;
+	const headers = new Headers(request.headers);
+	headers.set('Content-Type', 'application/json');
+	return new Request(request, { headers });
+}
+
+api.use({ onRequest: ({ request }) => withJsonContentType(request) });
+
 /** A non-2xx response, carrying the RFC 9457 problem body when the server sent one. */
 export class ApiError extends Error {
 	constructor(
