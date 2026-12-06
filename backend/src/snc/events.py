@@ -323,26 +323,43 @@ async def cancel(
     return event
 
 
-async def repeat(db: AsyncSession, caller: Caller, event_id: UUID) -> Event:
-    """B2: copy shifted +7 days, empty roster, caller is the host, in the source's series (the
-    source gets one first if it has none; the row lock keeps two repeats from minting two).
-    Works on cancelled events too (repeating last week's cancelled game is a normal thing)."""
+async def repeat(db: AsyncSession, caller: Caller, event_id: UUID, *, weeks: int = 1) -> Event:
+    """B2 / SPEC §4 Series: append ``weeks`` weekly copies after the series' latest open occurrence
+    (the anchor), with this event's fields, empty rosters and the caller as host.
+
+    Works on cancelled events too (repeating last week's cancelled game is a normal thing). A
+    transaction-scoped advisory lock per series serialises repeats, so two concurrent ones never
+    read the same anchor and stack copies on one date.
+    """
     src = await get(db, event_id, lock=True)
     if src.series_id is None:
         src.series_id = uuid4()
+        await db.flush()
+    series_id = src.series_id
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"series:{series_id}", 0)))
+    )
+    last_open = (
+        await db.execute(
+            select(func.max(Event.starts_at)).where(
+                Event.series_id == series_id, Event.cancelled_at.is_(None)
+            )
+        )
+    ).scalar()
+    anchor = last_open if last_open is not None else src.starts_at
     return await create(
         db,
         caller,
         EventFields(
             title=src.title,
             activity=src.activity,
-            starts_at=src.starts_at + WEEK,
+            starts_at=anchor + WEEK,
             location=src.location,
             capacity=src.capacity,
             notes=src.notes,
         ),
-        repeat_weeks=0,
-        series_id=src.series_id,
+        repeat_weeks=weeks - 1,
+        series_id=series_id,
     )
 
 

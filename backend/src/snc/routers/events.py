@@ -15,7 +15,15 @@ from snc.auth import CurrentUser
 from snc.db import DbSession
 from snc.routers._common import AppSettings, Cursor, Limit
 from snc.schemas.common import Page, UserRef
-from snc.schemas.events import Event, EventCreate, EventPatch, EventSummary, Rsvp, RsvpPut
+from snc.schemas.events import (
+    Event,
+    EventCreate,
+    EventPatch,
+    EventSummary,
+    RepeatRequest,
+    Rsvp,
+    RsvpPut,
+)
 
 router = APIRouter(tags=["events"])
 
@@ -136,8 +144,14 @@ async def cancel_event(
 
 
 @router.post("/events/{id}/repeat", operation_id="repeatEvent", status_code=201)
-async def repeat_event(id: UUID, me: CurrentUser, db: DbSession, response: Response) -> Event:
-    event = await events.repeat(db, me, id)
+async def repeat_event(
+    id: UUID,
+    me: CurrentUser,
+    db: DbSession,
+    response: Response,
+    body: RepeatRequest | None = None,
+) -> Event:
+    event = await events.repeat(db, me, id, weeks=(body or RepeatRequest()).weeks)
     response.headers["Location"] = f"/api/events/{event.id}"
     return _event(await events.view(db, event, me))
 
