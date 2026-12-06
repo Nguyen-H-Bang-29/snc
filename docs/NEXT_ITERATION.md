@@ -9,7 +9,7 @@ Working doc, not part of the contract. SPEC.md / openapi.yaml stay the source of
 | main | SPEC v0.11. v0.9-v0.11 commits **not pushed** (origin/main = v0.8). |
 | backend | v0.10 (background OTP send) and v0.11 (per-IP limit, optional Google) committed, plus identity: 12 commits ahead of origin/backend, not pushed. Identity ops live except `updateMe` and the pay-QR trio (bills iteration). **Events in progress, uncommitted** (`events.py`, `ics.py`, router, tests). Bills ops still stubbed. |
 | frontend | 2 commits on v0.11, not pushed. Done: home (calendar + debts, sections degrade per endpoint), `/login` (OTP with resend + password tabs), `/i/[token]` (OTP or password signup, then `/welcome` display name), `/r/[token]` (reset), `/me` (rename, password, sign out), `/invites` (create, list, revoke), `/tree` (cut/uncut, can_invite, reset links), `PUBLIC_GOOGLE_ENABLED` (off). 37 unit + 25 e2e (API stubbed) green. Next: events. |
-| infra | Mail live (Resend, `mail.snc.sarl`). No Google OAuth client, no server, no `deploy/`, app host not chosen. |
+| infra | Mail live (Resend, `mail.snc.sarl`). Fly (`sin`): `snc-sarl-db` Postgres 16 running (private, 1 GB volume, 14-day snapshots); `snc-sarl` created with secrets, IPs, DNS and a Let's Encrypt cert for `snc.sarl`, **no machine yet**: first app deploy waits for backend + frontend to merge into main (`deploy/README.md`). No Google OAuth client. |
 
 ## Pre-flight (do first, small)
 
