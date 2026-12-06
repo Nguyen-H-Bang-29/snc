@@ -37,7 +37,7 @@ uv run alembic check                  # models ↔ migrations drift
   row · `bill_views.py` wire views + C8 list (keyset on `bills.no`) · pure: `split.py`
   (largest remainder), `vietqr.py` (EMVCo payload, CRC, memo), `textfold.py` (ASCII fold)
 - `pay_methods.py` bank account / static QR + the §4 invariant (user row lock, shared with
-  `bills.create`) · `qrimage.py` sniff + re-encode (Pillow) · `banks.py` NAPAS snapshot loader
+  `bills.create`) · `qrimage.py` sniff + re-encode (Pillow) + find/straighten/crop the QR (zxing-cpp; tests build codes with `tests/qr.py`) · `banks.py` NAPAS snapshot loader
 - `media.py` SPEC §4 Media storage (obstore): `MediaStore` put/remove/discard/listing, random
   keys, Cloudflare purge; `Media` dependency. Replaced objects are discarded in a BackgroundTask,
   i.e. after COMMIT. Dev = local dir mounted at `/media` (`media_files.py`); tests get a

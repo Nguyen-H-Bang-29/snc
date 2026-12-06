@@ -77,6 +77,8 @@ async def put_qr(
         raise ApiError(415, "unsupported_media_type", str(exc)) from exc
     except qrimage.InvalidImageError as exc:
         raise ApiError(422, "validation_failed", str(exc)) from exc
+    except qrimage.QrNotFoundError as exc:
+        raise ApiError(422, "qr_not_found", str(exc)) from exc
     key = media.new_key(mime)
     try:
         await store.put(key, data, mime)

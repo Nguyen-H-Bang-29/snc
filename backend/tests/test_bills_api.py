@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from PIL import Image
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from snc.models import BillLog, User
 from snc.settings import SESSION_COOKIE
+from tests import qr
 from tests.factories import make_session, make_user
 
 pytestmark = pytest.mark.db
@@ -324,9 +323,7 @@ async def test_payment_is_vietqr_with_memo_from_the_debtor_name(c: Api, people: 
 
 
 async def test_payment_falls_back_to_the_image(c: Api, people: People) -> None:
-    out = io.BytesIO()
-    Image.new("RGB", (4, 4), (0, 0, 0)).save(out, format="PNG")
-    png = out.getvalue()
+    png = qr.encode(qr.qr())
     up = await (await c.as_(people.cred)).put(
         "/api/me/pay-qr", content=png, headers={"content-type": "image/png"}
     )
