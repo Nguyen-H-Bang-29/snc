@@ -19,7 +19,8 @@ async function stubApi(page: Page, authed = true): Promise<void> {
 		...extra
 	});
 	await page.route('**/api/**', async (route) => {
-		const path = new URL(route.request().url()).pathname;
+		const url = new URL(route.request().url());
+		const path = url.pathname;
 		if (!authed) {
 			return route.fulfill({
 				status: 401,
@@ -42,7 +43,7 @@ async function stubApi(page: Page, authed = true): Promise<void> {
 				is_root: false,
 				can_invite: true,
 				bank: null,
-				has_pay_qr: false,
+				pay_qr_url: null,
 				created_at: new Date(now).toISOString()
 			},
 			'/api/balances': {
@@ -65,6 +66,10 @@ async function stubApi(page: Page, authed = true): Promise<void> {
 				next_cursor: null
 			}
 		};
+		if (path === '/api/events' && url.searchParams.get('scope') === 'past') {
+			const past = ['P1', 'P2', 'P3', 'P4'].map((id, i) => ev(id, -(i + 1) / 24));
+			return route.fulfill({ json: { items: [...past, ev('Old', -2)], next_cursor: null } });
+		}
 		return route.fulfill({ json: bodies[path] ?? {} });
 	});
 }
@@ -79,6 +84,15 @@ test('home shows debts with a pay action, the calendar and upcoming events', asy
 	await expect(page.getByRole('link', { name: 'Trả' })).toHaveAttribute('href', '/bills/b1');
 	await expect(page.getByText('Cầu lông A')).toBeVisible();
 	await expect(page.getByText('Đã huỷ')).toBeVisible();
+});
+
+test('"Vừa diễn ra" lists the last few events of the past day', async ({ page }) => {
+	await stubApi(page);
+	await page.goto('/');
+	const recent = page.getByRole('region', { name: 'Vừa diễn ra' });
+	await expect(recent.getByRole('link')).toHaveCount(3);
+	await expect(recent.getByRole('link').first()).toHaveAttribute('href', '/events/P1');
+	await expect(recent.getByText('Cầu lông Old')).toHaveCount(0);
 });
 
 test('tapping a marked day filters the list; tapping again clears it', async ({ page }) => {

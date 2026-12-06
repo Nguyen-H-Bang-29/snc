@@ -36,6 +36,24 @@ export function errorMessage(e: unknown): string {
 			return 'Bạn chưa được quyền mời thành viên.';
 		case 'cannot_cut_root':
 			return 'Không thể cắt người đứng đầu.';
+		case 'creditor_no_payment':
+			return 'Bạn cần thêm cách nhận tiền (tài khoản ngân hàng hoặc ảnh QR) trước khi tạo hoá đơn.';
+		case 'payment_method_in_use':
+			return 'Không xoá được: đây là cách nhận tiền duy nhất của bạn và còn hoá đơn chưa xong.';
+		case 'bill_locked':
+			return 'Đã có người trả nên không sửa được nữa. Huỷ hoá đơn rồi tạo lại.';
+		case 'bill_voided':
+			return 'Hoá đơn đã bị huỷ.';
+		case 'not_share_party':
+			return 'Chỉ người nợ hoặc người nhận tiền được làm việc này.';
+		case 'creditor_share_immutable':
+			return 'Phần của người nhận tiền luôn tính là đã trả.';
+		case 'payload_too_large':
+			return 'Ảnh quá lớn (tối đa 1 MB).';
+		case 'qr_not_found':
+			return 'Không tìm thấy mã QR trong ảnh. Hãy chọn ảnh chụp rõ mã QR.';
+		case 'unsupported_media_type':
+			return 'Chỉ nhận ảnh PNG hoặc JPEG.';
 		case 'forbidden':
 			return 'Bạn không có quyền làm việc này.';
 		case 'not_found':

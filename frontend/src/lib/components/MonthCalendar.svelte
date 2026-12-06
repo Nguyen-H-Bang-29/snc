@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { WEEKDAY_LABELS, monthGrid, type YearMonth } from '#lib/calendar.js';
 
 	interface Props {
@@ -26,10 +28,12 @@
 			disabled={!canPrev}
 			aria-label="Tháng trước"
 		>
-			‹
+			<ChevronLeft size={20} strokeWidth={2.25} aria-hidden="true" />
 		</button>
 		<h2>Tháng {month.month}<span>/{month.year}</span></h2>
-		<button type="button" class="nav" onclick={() => onmonth(1)} aria-label="Tháng sau">›</button>
+		<button type="button" class="nav" onclick={() => onmonth(1)} aria-label="Tháng sau">
+			<ChevronRight size={20} strokeWidth={2.25} aria-hidden="true" />
+		</button>
 	</header>
 	<div class="grid" role="grid">
 		<div class="row" role="row">
@@ -84,12 +88,14 @@
 		font-weight: 600;
 	}
 	.nav {
+		display: grid;
+		place-items: center;
+		padding: 0;
 		width: var(--tap);
 		height: var(--tap);
 		border: 0;
 		border-radius: 50%;
 		background: transparent;
-		font-size: 1.5rem;
 		color: var(--c-court);
 	}
 	.nav:disabled {

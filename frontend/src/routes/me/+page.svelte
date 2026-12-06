@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { ApiError, api, unwrap } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
@@ -75,9 +76,32 @@
 		{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	</section>
 
+	<nav class="card links" aria-label="Tiền">
+		<a href="/me/payment">
+			<div class="label">
+				Nhận tiền
+				<small>
+					{me.bank !== null
+						? 'Tài khoản ngân hàng'
+						: me.pay_qr_url !== null
+							? 'Ảnh mã QR'
+							: 'Chưa có cách nhận tiền'}
+				</small>
+			</div>
+			<ChevronRight size={18} strokeWidth={2.25} aria-hidden="true" />
+		</a>
+		<a href="/bills">
+			Hoá đơn của tôi <ChevronRight size={18} strokeWidth={2.25} aria-hidden="true" />
+		</a>
+	</nav>
+
 	<nav class="card links" aria-label="Thành viên">
-		<a href="/invites">Mời thành viên <span aria-hidden="true">›</span></a>
-		<a href="/tree">Cây thành viên <span aria-hidden="true">›</span></a>
+		<a href="/invites">
+			Mời thành viên <ChevronRight size={18} strokeWidth={2.25} aria-hidden="true" />
+		</a>
+		<a href="/tree">
+			Cây thành viên <ChevronRight size={18} strokeWidth={2.25} aria-hidden="true" />
+		</a>
 	</nav>
 
 	{#if !impersonating}
@@ -208,8 +232,18 @@
 	.links a + a {
 		border-top: 1px solid var(--c-line);
 	}
-	.links span {
-		font-size: var(--text-lg);
+	.label {
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-2) 0;
+	}
+	.label small {
+		font-weight: 400;
+		font-size: var(--text-sm);
+		color: var(--c-ink-soft);
+	}
+	.links :global(svg) {
+		flex: none;
 		color: var(--c-muted);
 	}
 	.imps {

@@ -6,6 +6,8 @@ type EventSummary = Schemas['EventSummary'];
 
 /** A ~40-person circle has few upcoming events; cap the walk so a bug can't loop forever. */
 const MAX_PAGES = 5;
+/** Newest past events: plenty for "Vừa diễn ra" (last 24 h, events.ts). */
+const RECENT_PAST = 10;
 
 async function upcomingEvents(fetch: typeof globalThis.fetch): Promise<EventSummary[]> {
 	const items: EventSummary[] = [];
@@ -21,15 +23,23 @@ async function upcomingEvents(fetch: typeof globalThis.fetch): Promise<EventSumm
 	return items;
 }
 
+async function pastEvents(fetch: typeof globalThis.fetch): Promise<EventSummary[]> {
+	const page = await unwrap(
+		api.GET('/events', { params: { query: { scope: 'past', limit: RECENT_PAST } }, fetch })
+	);
+	return page.items;
+}
+
 export const load: PageLoad = async ({ fetch, url }) => {
 	try {
 		// /me is essential (it is also the auth check); the rest degrade per section.
-		const [me, balances, events] = await Promise.all([
+		const [me, balances, events, past] = await Promise.all([
 			fetchMe(fetch),
 			section(unwrap(api.GET('/balances', { fetch }))),
-			section(upcomingEvents(fetch))
+			section(upcomingEvents(fetch)),
+			section(pastEvents(fetch))
 		]);
-		return { me, balances, events };
+		return { me, balances, events, past };
 	} catch (e: unknown) {
 		return failLoad(e, url);
 	}

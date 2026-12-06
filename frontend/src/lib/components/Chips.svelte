@@ -1,4 +1,4 @@
-<script lang="ts" generics="T extends number">
+<script lang="ts" generics="T extends string | number">
 	interface Props {
 		name: string;
 		legend: string;
