@@ -26,7 +26,7 @@ from snc.client_ip import ip_budget
 from snc.db import DbSession
 from snc.errors import ApiError, problem_response
 from snc.mail.deps import BackgroundSessions, Mailer, Relay
-from snc.models import User
+from snc.models import VI_COLLATION, User
 from snc.ratelimit import SlidingWindow
 from snc.routers._common import AppSettings, not_implemented
 from snc.schemas.common import UserRef
@@ -458,6 +458,6 @@ async def list_users(me: CurrentUser, db: DbSession) -> list[UserRef]:
     rows = await db.execute(
         select(User.id, User.display_name)
         .where(active_clause(User))
-        .order_by(User.display_name, User.id)
+        .order_by(User.display_name.collate(VI_COLLATION), User.id)
     )
     return [UserRef(id=uid, display_name=name, active=True) for uid, name in rows]

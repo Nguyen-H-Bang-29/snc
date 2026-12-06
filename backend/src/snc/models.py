@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal, override
+from typing import Any, Final, Literal, override
 
 from sqlalchemy import (
     BigInteger,
@@ -38,6 +38,10 @@ SplitMode = Literal["equal", "exact"]
 ShareStatus = Literal["unpaid", "paid"]
 BillLogKind = Literal["created", "edited", "voided", "share_paid", "share_unpaid"]
 InvitePlacement = Literal["child", "peer"]
+
+# Vietnamese alphabetical order (a ă â b c d đ e ê …) for names; created by migration 0008 from ICU,
+# so a server without ICU fails at migrate time, not on the first query.
+VI_COLLATION: Final = "vi_vn"
 
 
 class Ltree(UserDefinedType[str]):
