@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.16** (2026-12-06: static QR images live in object storage (Cloudflare R2) and are served from
+Status: **draft v0.17** (2026-12-06: a static QR upload must contain a readable QR code (else 422
+`qr_not_found`); the server keeps only the QR, straightened and cropped;
+v0.16: static QR images live in object storage (Cloudflare R2) and are served from
 the media origin `https://img.snc.sarl` through Cloudflare's cache at unguessable URLs; `Me.pay_qr_url` replaces
 `has_pay_qr`, `getPayQr` is removed;
 v0.15: "Repeat" adds n weeks (1-12) after the series' last open occurrence;
@@ -228,7 +230,12 @@ number and numbers are never reused.
 **Static QR.** A member may upload one QR image (`image/png` or `image/jpeg`, ≤ 1 MiB, type checked by magic
 bytes, never by name; at most 4096 × 4096 px, checked from the header before full decode, else 422, as a
 decompression-bomb guard). The server re-encodes it (PNG → PNG keeping alpha, JPEG → JPEG quality 90; EXIF
-orientation applied first) to strip metadata (EXIF location etc.).
+orientation applied first) to strip metadata (EXIF location etc.). The image must contain a readable QR code
+(ISO/IEC 18004), else 422 `qr_not_found`; any payload is accepted (bank VietQR or a wallet's QR), and when there
+are several the largest is used. The server stores **only the QR**: the region inside its four corners plus a
+4-module quiet zone (ISO/IEC 18004 §5.3.8, filled white where the photo ends), warped to an upright square, so a
+screenshot or tilted photo becomes a clean code. If that crop no longer decodes, the whole re-encoded image is
+stored instead.
 
 **Media storage.** Re-encoded images are objects in an S3-compatible bucket (production: Cloudflare R2), never in
 Postgres. Key = `pay-qr/<32 hex chars from a CSPRNG (128 bits)>.png|.jpg`, a new key for every upload, never

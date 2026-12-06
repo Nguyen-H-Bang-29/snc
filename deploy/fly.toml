@@ -10,7 +10,9 @@ primary_region = "sin"
   SNC_PUBLIC_BASE_URL = "https://snc.sarl"
   SNC_CLIENT_IP_HEADER = "fly-client-ip"
   SNC_MAIL_FROM = "SNC <no-reply@mail.snc.sarl>"
-  # Secrets (fly secrets): SNC_DATABASE_URL, SNC_SMTP_URL
+  # Secrets (fly secrets): SNC_DATABASE_URL, SNC_SMTP_URL; media (README "Media"): SNC_MEDIA_BUCKET,
+  # SNC_MEDIA_S3_ENDPOINT, SNC_MEDIA_S3_KEY_ID, SNC_MEDIA_S3_SECRET, SNC_MEDIA_PUBLIC_URL,
+  # SNC_CF_ZONE_ID, SNC_CF_PURGE_TOKEN
 
 [http_service]
   internal_port = 8080

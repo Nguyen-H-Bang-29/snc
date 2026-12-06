@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.16.0
+  version: 0.17.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -375,7 +375,9 @@ paths:
         Raw image body. The only mutation not sent as JSON: image/png and image/jpeg are not
         CORS-safelisted, so the CSRF defence still holds. Type is checked by magic bytes; at most
         4096 x 4096 px (422 otherwise, checked before full decode); the server re-encodes to strip
-        metadata. 403 impersonation_forbidden while impersonating.
+        metadata. The image must contain a readable QR code (422 qr_not_found otherwise); only the
+        QR is stored, straightened and cropped with a quiet zone (SPEC §4 Static QR). 403
+        impersonation_forbidden while impersonating.
       requestBody:
         required: true
         content:
@@ -1239,6 +1241,7 @@ components:
         - reset_invalid
         - impersonation_forbidden
         - not_impersonating
+        - qr_not_found
     FieldError:
       type: object
       required: [loc, msg]

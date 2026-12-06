@@ -14,6 +14,16 @@ Rules
 
 ## Open
 
+### F9 · frontend · new upload error `qr_not_found` (SPEC v0.17, openapi 0.17.0) (2026-12-06)
+- **From** backend · **Owner** frontend
+- **Evidence** `PUT /me/pay-qr` now answers 422 `qr_not_found` when the image has no readable QR code (e.g. the
+  app icon was uploaded as a QR on the dev DB today). On success the stored image is only the QR, square and
+  straightened, so `pay_qr_url` no longer shows the bank name or account holder from a screenshot.
+- **Expected** Regenerate types; map `qr_not_found` in `src/lib/api/messages.ts` to Vietnamese copy, e.g.
+  "Không tìm thấy mã QR trong ảnh. Hãy chọn ảnh chụp rõ mã QR." The preview after upload should use the
+  returned `pay_qr_url`, not the local file, so the member sees what payers will see.
+- **Meanwhile** Until mapped, the generic 422 message shows.
+
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
 - **Done** (by the backend session, with Bang's temporary token, 2026-12-06)
@@ -32,9 +42,10 @@ Rules
     - `cf-cache-status`: MISS, then HIT;
     - after purge and delete: 404.
 - **Still open**
-  - **`deploy/README.md`:** document the above, schedule `python -m snc.admin sweep-media` (lands with the
-    backend PR), and note that images are not in `pg_dump`.
-  - **Temporary token:** Bang deletes the bootstrap token in the dashboard and `~/.config/snc-cf-bootstrap`.
+  - **`deploy/README.md`:** documented 2026-12-06 (Media section, `fly.toml` secret list). Still to run after the
+    backend PR deploys: create the scheduled `sweep-media` machine as written there.
+  - **Temporary token:** `~/.config/snc-cf-bootstrap` is deleted (checked 2026-12-06). Bang: confirm the
+    bootstrap token itself is revoked in the Cloudflare dashboard (no remaining token can list tokens).
 
 ### F7 · frontend · static QR moves to a media URL (SPEC v0.16, openapi 0.16.0) (2026-12-06)
 - **From** backend · **Owner** frontend

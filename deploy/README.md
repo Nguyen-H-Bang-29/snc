@@ -57,3 +57,31 @@ First deploy only: `fly ssh console -a snc-sarl -C 'python -m snc.admin create-r
   - Update the job: `cd deploy/backup && fly machine run . --dockerfile Dockerfile -a snc-sarl-backup ...`
     with the same `--schedule daily` flags and env, then destroy the old machine.
 - Local image check: build the context above with `docker build -f deploy/Dockerfile .`.
+
+## Media (static QR images, SPEC v0.16 §4 Media storage)
+
+- Cloudflare R2 bucket `snc-media` (APAC), served only through the custom domain `https://img.snc.sarl`
+  (`r2.dev` disabled). Zone `snc.sarl`: Smart Tiered Cache on; transform rule "SNC media: nosniff" adds
+  `X-Content-Type-Options: nosniff` on `img.snc.sarl`. Set up 2026-12-06 (docs/FINDINGS.md F8).
+- Tokens (Cloudflare dashboard → API Tokens), both least-privilege:
+  - `snc-media-r2 (snc-sarl API)`: R2 object write on `snc-media` only. S3 key id = token id, S3 secret =
+    sha256(token value).
+  - `snc-cache-purge (snc-sarl API)`: Cache Purge on `snc.sarl` only.
+- API secrets on `snc-sarl`: `SNC_MEDIA_BUCKET`, `SNC_MEDIA_S3_ENDPOINT`, `SNC_MEDIA_S3_KEY_ID`,
+  `SNC_MEDIA_S3_SECRET`, `SNC_MEDIA_PUBLIC_URL`, `SNC_CF_ZONE_ID`, `SNC_CF_PURGE_TOKEN`. A bucket implies
+  `SNC_MEDIA_BACKEND=s3`; if any of them is missing the app refuses to start rather than writing to local disk.
+- **Not in the backups.** `pg_dump` holds only object keys. If the bucket is lost, members re-upload; a restored
+  DB whose keys point at missing objects shows broken images until they do.
+- Orphan sweep (objects no user references, older than 1 h, e.g. from failed requests):
+  ```bash
+  fly ssh console -a snc-sarl -C 'python -m snc.admin sweep-media --dry-run'   # then without --dry-run
+  ```
+  Scheduled, daily, as a machine in the API app (it inherits the app's secrets; no service, exits when done):
+  ```bash
+  IMG=$(fly image show -a snc-sarl --json | jq -r '.[0] | "\(.Registry)/\(.Repository):\(.Tag)"')
+  fly machine run "$IMG" python -m snc.admin sweep-media -a snc-sarl --schedule daily \
+    --name sweep-media --region sin --vm-size shared-cpu-1x --vm-memory 256 --restart no
+  ```
+  It keeps the image it was created with; re-create it when `snc.admin` or the schema changes. Logs:
+  `fly logs -a snc-sarl` (look for `sweep-media`).
+- Rotating a token: create the new one, `fly secrets set`, deploy, then revoke the old one.
