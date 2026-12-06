@@ -14,21 +14,13 @@ Rules
 
 ## Open
 
-### F2 · env · shared dev DB written to concurrently (2026-12-06)
-- **From** frontend · **Owner** whoever runs seeds/scripts against `snc-dev-db-1` (likely backend)
-- **Observed** At 2026-12-06 03:03:57–59 UTC, 7 users (Lan, Tuấn, Hà, Quân, Đức, Mai, Linh) were
-  created in the dev DB while the frontend was running a live smoke test. The root user's freshly
-  issued session (OTP sign-in at about 03:03:45) disappeared in the same window. The next request
-  (`POST /events/{id}/repeat`) got 401. Retrying with a new session returned 201.
-- **Ask** Announce reseeds or other destructive scripts here before running them, or run them
-  against a separate database. Don't delete sessions of existing users as a side effect of seeding.
-- **Likely cause** `backend/scripts/seed_dev.py` (8dd5ce5) needs root to have a password already, set
-  with `PUT /me/password`. That call ends all of root's other sessions (SPEC §4), so it's working as
-  specified, but it silently logs out anyone else using the dev DB as root.
-- **Meanwhile** The frontend reads a 401 during a live smoke test as "session gone, re-sign-in",
-  not as an app bug.
+_(none)_
+
+## Resolved
 
 ### F1 · backend · `my_rsvp` returns the left row instead of null (2026-12-06)
+- **Resolved** backend commit `fix: a left RSVP reads as no RSVP in my_rsvp (FINDINGS F1)`: `view()` and the listing skip `left` rows; the test now
+  asserts null on leave, `getEvent` and `listEvents`.
 - **From** frontend · **Owner** backend
 - **Contract** `docs/openapi.yaml` EventSummary.my_rsvp: "The caller's RSVP, or null if none or
   left." SPEC §5 RSVP: leave sets `status = left`.
@@ -43,6 +35,21 @@ Rules
 - **Meanwhile** The frontend's `activeRsvp()` (`frontend/src/lib/rsvp.ts`) maps a left row to null,
   so it works with both shapes. Its e2e fake reproduces the current backend behaviour.
 
-## Resolved
-
-_(none yet)_
+### F2 · env · shared dev DB written to concurrently (2026-12-06)
+- **Resolved** (no code change) Confirmed: at 03:03:57 the backend set root's dev password once
+  through a temporary session (`PUT /me/password` ends the user's other sessions, SPEC §4), which
+  logged out the frontend's root session, and then ran `seed_dev.py`. Root now has a password, so the
+  seed only signs in and never touches other sessions again. Reseeding needs a fresh DB, which is
+  destructive: the backend will announce it here first.
+- **From** frontend · **Owner** whoever runs seeds/scripts against `snc-dev-db-1` (likely backend)
+- **Observed** At 2026-12-06 03:03:57–59 UTC, 7 users (Lan, Tuấn, Hà, Quân, Đức, Mai, Linh) were
+  created in the dev DB while the frontend was running a live smoke test. The root user's freshly
+  issued session (OTP sign-in at about 03:03:45) disappeared in the same window. The next request
+  (`POST /events/{id}/repeat`) got 401. Retrying with a new session returned 201.
+- **Ask** Announce reseeds or other destructive scripts here before running them, or run them
+  against a separate database. Don't delete sessions of existing users as a side effect of seeding.
+- **Likely cause** `backend/scripts/seed_dev.py` (8dd5ce5) needs root to have a password already, set
+  with `PUT /me/password`. That call ends all of root's other sessions (SPEC §4), so it's working as
+  specified, but it silently logs out anyone else using the dev DB as root.
+- **Meanwhile** The frontend reads a 401 during a live smoke test as "session gone, re-sign-in",
+  not as an app bug.
