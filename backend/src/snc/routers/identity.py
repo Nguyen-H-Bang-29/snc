@@ -218,6 +218,7 @@ async def get_me(me: CurrentUser, db: DbSession) -> Me:
 @router.patch("/me", tags=["me"], operation_id="updateMe")
 async def update_me(body: MePatch, me: CurrentUser, db: DbSession) -> Me:
     if "bank" in body.model_fields_set:
+        impersonation.forbid(me)  # SPEC §4: never redirect a member's payments
         not_implemented()  # NEXT_ITERATION: bank fields land with bills (needs the BIN list)
     user = await _me(db, me)
     if body.display_name is not None:
@@ -258,6 +259,7 @@ async def set_password(body: PasswordSet, me: CurrentUser, db: DbSession, reques
 )
 async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
     """Raw image body; the content-type guard already admitted only image/png|jpeg (SPEC §6)."""
+    impersonation.forbid(me)
     not_implemented()
 
 
@@ -269,6 +271,7 @@ async def put_pay_qr(request: Request, me: CurrentUser, db: DbSession) -> Me:
     response_class=Response,
 )
 async def delete_pay_qr(me: CurrentUser, db: DbSession) -> None:
+    impersonation.forbid(me)
     not_implemented()
 
 

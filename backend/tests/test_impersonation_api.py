@@ -156,14 +156,24 @@ async def test_needs_a_session(api: AsyncClient, tree: Tree) -> None:
         ("PUT", "/api/me/password", {"new_password": "một mật khẩu đủ dài"}),
         ("POST", "/api/users/{c}/password-reset", {}),
         ("POST", "/api/users/{c}/impersonate", {}),
+        ("PATCH", "/api/me", {"bank": None}),
+        ("DELETE", "/api/me/pay-qr", None),
     ],
-    ids=["logout", "setPassword", "createPasswordReset", "nested"],
+    ids=["logout", "setPassword", "createPasswordReset", "nested", "bank", "deletePayQr"],
 )
 async def test_own_acts_are_refused(
     api: AsyncClient, db: AsyncSession, tree: Tree, method: str, path: str, body: object
 ) -> None:
     await _start(api, db, tree.root, tree.a)  # as a, who manages b: only impersonation forbids
     resp = await api.request(method, path.format(c=tree.b.id), json=body, headers=JSON)
+    assert (resp.status_code, resp.json()["code"]) == (403, "impersonation_forbidden")
+
+
+async def test_pay_qr_upload_is_refused(api: AsyncClient, db: AsyncSession, tree: Tree) -> None:
+    await _start(api, db, tree.a, tree.b)
+    resp = await api.put(
+        "/api/me/pay-qr", content=b"\x89PNG\r\n\x1a\n", headers={"content-type": "image/png"}
+    )
     assert (resp.status_code, resp.json()["code"]) == (403, "impersonation_forbidden")
 
 
