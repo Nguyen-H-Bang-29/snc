@@ -10,6 +10,8 @@
 	--c-owe: #b45309;
 	--c-owe-soft: #fdf0dc;
 	--c-muted: #a3a79f;
+	--c-danger: #b91c1c;
+	--c-danger-soft: #fee2e2;
 
 	/* System stack: full Vietnamese diacritic coverage at zero download cost. */
 	--font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
@@ -82,7 +84,8 @@ label {
 input[type='email'],
 input[type='text'],
 input[type='password'],
-input[type='url'] {
+input[type='url'],
+input[type='search'] {
 	min-height: 52px;
 	padding: 0 var(--space-4);
 	border: 2px solid var(--c-line);
@@ -118,7 +121,7 @@ input:focus {
 	box-shadow: inset 0 0 0 2px var(--c-court);
 }
 .danger {
-	background: #b91c1c;
+	background: var(--c-danger);
 	color: #fff;
 }
 .primary:disabled,

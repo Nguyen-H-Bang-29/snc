@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Sheet from './Sheet.svelte';
-	import WeekChips from './WeekChips.svelte';
+	import Chips from './Chips.svelte';
 
 	/** SPEC B2 (v0.15): chips 1 / 4 / 8 / 12, default 4; the API takes any 1-12. */
 	const OPTIONS = [1, 4, 8, 12].map((w) => ({ value: w, label: `${w} tuần` }));
@@ -19,7 +19,7 @@
 </script>
 
 <Sheet {open} title="Lặp lại hằng tuần" {onclose}>
-	<WeekChips name="repeat-weeks" legend="Số tuần" options={OPTIONS} bind:value={weeks} />
+	<Chips name="repeat-weeks" legend="Số tuần" options={OPTIONS} bind:value={weeks} />
 	<!-- The dialog focuses this on open (autofocus), so the default (4 weeks) is two taps away. -->
 	<!-- svelte-ignore a11y_autofocus -->
 	<button type="button" class="primary" autofocus disabled={busy} onclick={() => onconfirm(weeks)}>

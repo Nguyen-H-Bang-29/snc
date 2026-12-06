@@ -30,7 +30,7 @@ test('email OTP sign-in lands on home', async ({ page }) => {
 					is_root: false,
 					can_invite: true,
 					bank: null,
-					has_pay_qr: false,
+					pay_qr_url: null,
 					created_at: '2026-12-01T00:00:00Z',
 					impersonated_by: null
 				}

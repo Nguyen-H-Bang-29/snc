@@ -17,7 +17,11 @@ export default defineConfig({
 	],
 	server: {
 		// Same-origin in prod (the API serves the SPA, SPEC §7); in dev, proxy /api to FastAPI.
-		proxy: { '/api': process.env.SNC_API_ORIGIN ?? 'http://localhost:8000' },
+		// /media: the backend's local media store in dev (QR images; a CDN origin in prod, SPEC §4 Media).
+		proxy: {
+			'/api': process.env.SNC_API_ORIGIN ?? 'http://localhost:8000',
+			'/media': process.env.SNC_API_ORIGIN ?? 'http://localhost:8000'
+		},
 		// e2e builds write build/ while dev runs; watching it causes reload storms.
 		watch: { ignored: ['**/build/**'] }
 	},

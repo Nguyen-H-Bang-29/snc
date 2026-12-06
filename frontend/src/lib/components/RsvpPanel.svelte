@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Minus from '@lucide/svelte/icons/minus';
+	import Plus from '@lucide/svelte/icons/plus';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { openSpots } from '#lib/eventShare.js';
@@ -73,7 +75,7 @@
 				disabled={busy || mine.guests === 0}
 				onclick={() => setGuests(mine.guests - 1)}
 			>
-				−
+				<Minus size={18} strokeWidth={2.25} aria-hidden="true" />
 			</button>
 			<output aria-live="polite">{mine.guests}</output>
 			<button
@@ -82,7 +84,7 @@
 				disabled={busy || mine.guests >= MAX_GUESTS}
 				onclick={() => setGuests(mine.guests + 1)}
 			>
-				+
+				<Plus size={18} strokeWidth={2.25} aria-hidden="true" />
 			</button>
 		</div>
 	{/if}
@@ -133,16 +135,15 @@
 		font-weight: 600;
 	}
 	.stepper button {
+		display: grid;
+		place-items: center;
 		width: var(--tap);
 		height: var(--tap);
+		padding: 0;
 		border: 0;
 		border-radius: 50%;
 		background: var(--c-court-soft);
 		color: var(--c-court);
-		font: inherit;
-		font-size: 1.5rem;
-		font-weight: 700;
-		line-height: 1;
 	}
 	.stepper button:disabled {
 		opacity: 0.4;

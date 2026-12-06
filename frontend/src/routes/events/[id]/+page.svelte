@@ -159,6 +159,10 @@
 		<button type="button" class="secondary" disabled={busy} onclick={() => (repeatSheet = true)}>
 			Lặp lại…
 		</button>
+		{#if isHost}
+			<!-- B10: bill prefilled with the going roster; the host is the creditor. -->
+			<a class="secondary" href="/bills/new?event={event.id}">Tạo hoá đơn</a>
+		{/if}
 	</nav>
 	{#if shared}<p class="notice" role="status">{shared}</p>{/if}
 
@@ -253,8 +257,8 @@
 		align-self: flex-start;
 		padding: 2px var(--space-3);
 		border-radius: 999px;
-		background: #fee2e2;
-		color: #b91c1c;
+		background: var(--c-danger-soft);
+		color: var(--c-danger);
 		font-weight: 800;
 		font-size: var(--text-sm);
 	}
@@ -354,7 +358,7 @@
 	.confirm p {
 		margin: 0;
 		font-weight: 600;
-		color: #b91c1c;
+		color: var(--c-danger);
 	}
 	.pair {
 		display: grid;
@@ -372,11 +376,11 @@
 	}
 	.outline {
 		background: transparent;
-		box-shadow: inset 0 0 0 2px #b91c1c;
-		color: #b91c1c;
+		box-shadow: inset 0 0 0 2px var(--c-danger);
+		color: var(--c-danger);
 	}
 	.danger-link {
 		align-self: flex-start;
-		color: #b91c1c;
+		color: var(--c-danger);
 	}
 </style>

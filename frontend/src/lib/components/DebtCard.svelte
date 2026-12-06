@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import type { Schemas } from '#lib/api/client.js';
 	import { formatVnd } from '#lib/format.js';
 
@@ -31,7 +32,7 @@
 	{#if balances.owed.length > 0}
 		<a class="owed" href="/bills">
 			Người khác nợ bạn <strong>{formatVnd(balances.owed_vnd)}</strong>
-			<span aria-hidden="true">›</span>
+			<ChevronRight size={18} strokeWidth={2.25} aria-hidden="true" />
 		</a>
 	{/if}
 </section>
@@ -118,8 +119,8 @@
 	.owed strong {
 		color: var(--c-court);
 	}
-	.owed span {
+	.owed :global(svg) {
+		flex: none;
 		margin-left: auto;
-		font-size: var(--text-lg);
 	}
 </style>

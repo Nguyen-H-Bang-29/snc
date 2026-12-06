@@ -1,5 +1,5 @@
 <script lang="ts">
-	import WeekChips from './WeekChips.svelte';
+	import Chips from './Chips.svelte';
 	import { errorMessage } from '#lib/api/messages.js';
 	import {
 		LIMITS,
@@ -98,7 +98,7 @@
 	{#if capacityBad}<p class="hint bad">Từ 1 đến {LIMITS.capacity}.</p>{/if}
 
 	{#if withRepeat}
-		<WeekChips name="repeat" legend="Lặp lại hằng tuần" options={REPEATS} bind:value={repeat} />
+		<Chips name="repeat" legend="Lặp lại hằng tuần" options={REPEATS} bind:value={repeat} />
 		{#if repeat > 0}
 			<p class="hint">
 				Tạo thêm {repeat} buổi, mỗi buổi cách 7 ngày, cùng giờ. Khi sửa hoặc huỷ, bạn chọn chỉ một buổi

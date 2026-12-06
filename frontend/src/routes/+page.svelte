@@ -1,9 +1,10 @@
 <script lang="ts">
+	import Plus from '@lucide/svelte/icons/plus';
 	import DebtCard from '#lib/components/DebtCard.svelte';
 	import EventCard from '#lib/components/EventCard.svelte';
 	import MonthCalendar from '#lib/components/MonthCalendar.svelte';
 	import { addMonths, compareMonths, monthOfKey, type YearMonth } from '#lib/calendar.js';
-	import { groupByDay } from '#lib/events.js';
+	import { groupByDay, recentEvents } from '#lib/events.js';
 	import { dayKey, formatDayKey } from '#lib/format.js';
 	import type { PageProps } from './$types';
 
@@ -15,6 +16,13 @@
 	let month = $state<YearMonth>(thisMonth);
 	let selected = $state<string | null>(null);
 
+	// Today's started games are still "upcoming"; earlier ones come from the past scope.
+	const recent = $derived(
+		recentEvents(
+			[...(data.events.ok ? data.events.data : []), ...(data.past.ok ? data.past.data : [])],
+			new Date()
+		)
+	);
 	const groups = $derived(data.events.ok ? groupByDay(data.events.data) : []);
 	const marked = $derived(new Set(groups.map((g) => g.key)));
 	const visible = $derived(selected === null ? groups : groups.filter((g) => g.key === selected));
@@ -36,14 +44,25 @@
 
 <main>
 	<nav class="create" aria-label="Tạo mới">
-		<a href="/events/new"><span aria-hidden="true">＋</span> Sự kiện</a>
-		<a href="/bills/new"><span aria-hidden="true">＋</span> Hoá đơn</a>
+		<a href="/events/new"><Plus size={20} strokeWidth={2.25} aria-hidden="true" /> Sự kiện</a>
+		<a href="/bills/new"><Plus size={20} strokeWidth={2.25} aria-hidden="true" /> Hoá đơn</a>
 	</nav>
 
 	{#if data.balances.ok}
 		<DebtCard balances={data.balances.data} />
 	{:else}
 		<p class="unavailable" role="status">Chưa tải được công nợ.</p>
+	{/if}
+
+	{#if recent.length > 0}
+		<section aria-labelledby="recent-heading">
+			<h2 id="recent-heading" class="recent-h">Vừa diễn ra</h2>
+			<ul>
+				{#each recent as event (event.id)}
+					<li><EventCard {event} /></li>
+				{/each}
+			</ul>
+		</section>
 	{/if}
 
 	<MonthCalendar
@@ -150,6 +169,9 @@
 		margin: var(--space-2) 0 0;
 		font-size: var(--text-lg);
 		font-weight: 800;
+	}
+	.recent-h {
+		margin: 0 0 var(--space-2);
 	}
 	h3 {
 		margin: var(--space-4) 0 var(--space-2);

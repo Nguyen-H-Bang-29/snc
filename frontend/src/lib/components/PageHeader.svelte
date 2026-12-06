@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	interface Props {
 		title: string;
 		back?: string;
@@ -10,7 +11,9 @@
 </script>
 
 <header>
-	<a href={back} class="back" aria-label="Quay lại">‹</a>
+	<a href={back} class="back" aria-label="Quay lại">
+		<ChevronLeft size={24} strokeWidth={2.25} aria-hidden="true" />
+	</a>
 	<svelte:element this={level} class="title">{title}</svelte:element>
 </header>
 
@@ -27,7 +30,6 @@
 		width: var(--tap);
 		height: var(--tap);
 		border-radius: 50%;
-		font-size: 1.75rem;
 		color: var(--c-court);
 		text-decoration: none;
 	}

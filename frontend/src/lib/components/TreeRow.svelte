@@ -203,8 +203,8 @@
 		font-weight: 600;
 	}
 	.cut {
-		background: #fee2e2;
-		color: #b91c1c;
+		background: var(--c-danger-soft);
+		color: var(--c-danger);
 	}
 	.email {
 		flex-basis: 100%;
@@ -242,7 +242,7 @@
 	.warn {
 		margin: 0;
 		font-weight: 600;
-		color: #b91c1c;
+		color: var(--c-danger);
 	}
 	.pair {
 		display: grid;

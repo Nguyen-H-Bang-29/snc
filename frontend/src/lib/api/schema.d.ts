@@ -281,7 +281,9 @@ export interface paths {
          * @description Raw image body. The only mutation not sent as JSON: image/png and image/jpeg are not
          *     CORS-safelisted, so the CSRF defence still holds. Type is checked by magic bytes; at most
          *     4096 x 4096 px (422 otherwise, checked before full decode); the server re-encodes to strip
-         *     metadata. 403 impersonation_forbidden while impersonating.
+         *     metadata. The image must contain a readable QR code (422 qr_not_found otherwise); only the
+         *     QR is stored, straightened and cropped with a quiet zone (SPEC §4 Static QR). 403
+         *     impersonation_forbidden while impersonating.
          */
         put: operations["putPayQr"];
         post?: never;
@@ -459,23 +461,6 @@ export interface paths {
          *     impersonation_forbidden when the caller is already impersonating.
          */
         post: operations["impersonateUser"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/users/{id}/pay-qr": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A member's static QR image. Any active member. */
-        get: operations["getPayQr"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -826,7 +811,7 @@ export interface components {
             errors?: components["schemas"]["FieldError"][];
         };
         /** @enum {string} */
-        ProblemCode: "unauthenticated" | "forbidden" | "not_found" | "validation_failed" | "unsupported_media_type" | "payload_too_large" | "rate_limited" | "otp_invalid" | "invite_invalid" | "invite_redeemed" | "cannot_invite" | "cannot_cut_root" | "event_cancelled" | "guests_exceed_capacity" | "bill_locked" | "bill_voided" | "creditor_share_immutable" | "creditor_no_payment" | "payment_method_in_use" | "not_share_party" | "internal_error" | "service_unavailable" | "email_unavailable" | "credentials_invalid" | "email_taken" | "reset_invalid" | "impersonation_forbidden" | "not_impersonating";
+        ProblemCode: "unauthenticated" | "forbidden" | "not_found" | "validation_failed" | "unsupported_media_type" | "payload_too_large" | "rate_limited" | "otp_invalid" | "invite_invalid" | "invite_redeemed" | "cannot_invite" | "cannot_cut_root" | "event_cancelled" | "guests_exceed_capacity" | "bill_locked" | "bill_voided" | "creditor_share_immutable" | "creditor_no_payment" | "payment_method_in_use" | "not_share_party" | "internal_error" | "service_unavailable" | "email_unavailable" | "credentials_invalid" | "email_taken" | "reset_invalid" | "impersonation_forbidden" | "not_impersonating" | "qr_not_found";
         FieldError: {
             /** @description Path to the offending field, e.g. ["body", "participants", 2, "amount_vnd"]. */
             loc: (string | number)[];
@@ -909,8 +894,11 @@ export interface components {
             can_invite: boolean;
             /** @description When set, debtors pay this user via VietQR (takes priority over pay-qr). */
             bank: components["schemas"]["BankAccount"] | null;
-            /** @description A static QR image is uploaded (GET /users/{id}/pay-qr). */
-            has_pay_qr: boolean;
+            /**
+             * @description Absolute URL of my static QR image on the media origin (SPEC §4 Media storage), or null if none.
+             *     A capability URL: changes on every upload; viewable without a session.
+             */
+            pay_qr_url: string | null;
             created_at: components["schemas"]["Timestamp"];
             /** @description Set while a manager is acting as this user (SPEC §4); the UI shows the impersonation banner. */
             impersonated_by: components["schemas"]["UserRef"] | null;
@@ -1171,7 +1159,7 @@ export interface components {
             memo: string;
             /** @description Set iff method = vietqr. */
             vietqr: components["schemas"]["VietQr"] | null;
-            /** @description Set iff method = image; same-origin path to GET /users/{id}/pay-qr. */
+            /** @description Set iff method = image; the creditor's image URL on the media origin (SPEC §4 Media storage). */
             image_url: string | null;
         };
         VietQr: {
@@ -1782,7 +1770,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated user (has_pay_qr = true). */
+            /** @description Updated user (pay_qr_url = the new image's URL). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2087,33 +2075,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             415: components["responses"]["UnsupportedMediaType"];
-            500: components["responses"]["InternalError"];
-            503: components["responses"]["ServiceUnavailable"];
-        };
-    };
-    getPayQr: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The image, served with X-Content-Type-Options nosniff. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": string;
-                    "image/jpeg": string;
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
