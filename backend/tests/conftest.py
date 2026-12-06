@@ -21,6 +21,7 @@ from testcontainers.community.postgres import PostgresContainer
 
 from snc.db import get_session, make_engine
 from snc.main import create_app
+from snc.ratelimit import SlidingWindow
 from snc.settings import Settings
 
 BACKEND_DIR: Final = Path(__file__).resolve().parents[1]
@@ -81,9 +82,16 @@ def app(database_url: str) -> FastAPI:
     return create_app(make_settings(database_url))
 
 
+def _fresh_limits(app: FastAPI) -> None:
+    """The app lives for the whole session; give each test its own per-IP budget."""
+    old: SlidingWindow = app.state.ip_limiter
+    app.state.ip_limiter = SlidingWindow(old.limit, old.window)
+
+
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     """HTTPS base URL so the Secure ``__Host-`` cookie is sent back."""
+    _fresh_limits(app)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="https://snc.test") as c,
@@ -99,6 +107,7 @@ async def api(app: FastAPI, db: AsyncSession) -> AsyncIterator[AsyncClient]:
     async def _same_session() -> AsyncIterator[AsyncSession]:
         yield db
 
+    _fresh_limits(app)
     app.dependency_overrides[get_session] = _same_session
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://snc.test") as c:

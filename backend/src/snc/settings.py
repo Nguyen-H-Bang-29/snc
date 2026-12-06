@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -12,6 +12,9 @@ SESSION_COOKIE: Final = "__Host-snc_session"
 SESSION_TTL_SECONDS: Final = 30 * 24 * 3600  # SPEC §3 A3: 30-day sliding
 INVITE_TTL_SECONDS: Final = 7 * 24 * 3600  # SPEC §3 A1
 API_PREFIX: Final = "/api"
+# SPEC v0.11 §4 Per-IP limit: one budget shared by the sign-in endpoints.
+IP_LIMIT: Final = 60
+IP_WINDOW_SECONDS: Final = 15 * 60
 
 
 class Settings(BaseSettings):
@@ -26,7 +29,9 @@ class Settings(BaseSettings):
         default="http://localhost:5173",
         description="Absolute origin of the SPA; used to build invite links and OIDC redirects.",
     )
-    google_client_id: str = ""
+    google_client_id: str = Field(
+        default="", description="Empty disables Google sign-in (SPEC §4: its routes answer 404)."
+    )
     google_client_secret: SecretStr = SecretStr("")
     smtp_url: SecretStr = Field(
         description=(
@@ -37,6 +42,10 @@ class Settings(BaseSettings):
     mail_from: str = Field(description="From header, e.g. 'SNC <no-reply@example.com>'.")
     smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     smtp_attempts: int = Field(default=2, ge=1, le=5)
+    client_ip_header: Literal["", "fly-client-ip"] = Field(
+        default="",
+        description="Header holding the client IP (SPEC §4 Per-IP limit); empty = TCP peer.",
+    )
     debug: bool = False
 
 

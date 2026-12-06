@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 
 from snc import otp, password_reset, tree
 from snc.auth import CurrentUser, end_sessions, issue_session
+from snc.client_ip import ip_budget
 from snc.db import DbSession
 from snc.errors import ApiError
 from snc.mail.deps import BackgroundSessions, Mailer, Relay
@@ -34,8 +35,15 @@ from snc.schemas.identity import (
     TreeNode,
     UserPatch,
 )
+from snc.settings import Settings
 
 router = APIRouter()
+
+
+def _require_google(settings: Settings) -> None:
+    """SPEC v0.11 §4: Google is optional; unconfigured → both routes 404 not_found."""
+    if not settings.google_client_id:
+        raise ApiError(404, "not_found", "Google sign-in is not configured.")
 
 
 # ---------------------------------------------------------------- auth
@@ -43,6 +51,7 @@ router = APIRouter()
     "/auth/otp/request",
     tags=["auth"],
     operation_id="requestOtp",
+    dependencies=[Depends(ip_budget)],
     status_code=204,
     response_class=Response,
 )
@@ -61,7 +70,9 @@ async def request_otp(
         background.add_task(otp.deliver, pending, mailer, relay, sessions)
 
 
-@router.post("/auth/otp/verify", tags=["auth"], operation_id="verifyOtp")
+@router.post(
+    "/auth/otp/verify", tags=["auth"], operation_id="verifyOtp", dependencies=[Depends(ip_budget)]
+)
 async def verify_otp(body: OtpVerify, db: DbSession, response: Response) -> LoginResult:
     if not await otp.check_code(db, body.email, body.code):
         await db.commit()  # keep the attempt count; the error below would roll it back
@@ -78,7 +89,8 @@ async def verify_otp(body: OtpVerify, db: DbSession, response: Response) -> Logi
     status_code=302,
     response_class=RedirectResponse,
 )
-async def google_start(invite: str | None = None) -> RedirectResponse:
+async def google_start(settings: AppSettings, invite: str | None = None) -> RedirectResponse:
+    _require_google(settings)
     not_implemented()
 
 
@@ -91,19 +103,32 @@ async def google_start(invite: str | None = None) -> RedirectResponse:
 )
 async def google_callback(
     db: DbSession,
+    settings: AppSettings,
     state: str,
     code: str | None = None,
     error: str | None = None,
 ) -> RedirectResponse:
+    _require_google(settings)
     not_implemented()
 
 
-@router.post("/auth/password/login", tags=["auth"], operation_id="passwordLogin")
+@router.post(
+    "/auth/password/login",
+    tags=["auth"],
+    operation_id="passwordLogin",
+    dependencies=[Depends(ip_budget)],
+)
 async def password_login(body: PasswordLogin, db: DbSession, response: Response) -> LoginResult:
     not_implemented()
 
 
-@router.post("/auth/password/signup", tags=["auth"], operation_id="passwordSignup", status_code=201)
+@router.post(
+    "/auth/password/signup",
+    tags=["auth"],
+    operation_id="passwordSignup",
+    dependencies=[Depends(ip_budget)],
+    status_code=201,
+)
 async def password_signup(body: PasswordSignup, db: DbSession, response: Response) -> LoginResult:
     not_implemented()
 

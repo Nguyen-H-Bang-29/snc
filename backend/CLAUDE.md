@@ -25,6 +25,8 @@ uv run alembic check                  # models ↔ migrations drift
 - `passwords.py` Argon2id hash/verify (+ `*_async`, threadpool) and NIST policy; tests patch
   `passwords.PARAMS = TEST_PARAMS` · `password_reset.py` manager-issued links (SPEC §4)
 - `otp.py` email codes (SPEC §4 OTP): request/verify, invite redemption on first login
+- `ratelimit.py` in-process sliding window · `client_ip.py` client IP (`SNC_CLIENT_IP_HEADER`) and
+  the `ip_budget` route dependency (SPEC v0.11 per-IP limit); tests get a fresh budget per client fixture
 - `admin.py` operator CLI: `uv run python -m snc.admin create-root EMAIL NAME` (fresh DB only)
 - `data/` package data (common-password list; provenance in `data/README.md`)
 - `mail/` email: `contract.py` (port + guarantees), `smtp.py`, `templates.py`, `deps.py` (`Mailer`)
@@ -72,14 +74,11 @@ Secrets come only from env / `.env` (git-ignored, mode 600). Never commit them o
   reaches a real relay.
 
 **Still to do on the backend side.**
-- Google OIDC: no OAuth client exists yet; `googleStart` / `googleCallback` are stubs. Redirect
-  URI will be `${SNC_PUBLIC_BASE_URL}/api/auth/google/callback`, scopes `openid email profile`.
-  The behaviour when `SNC_GOOGLE_CLIENT_ID` is empty (OTP-only deployment) must not be a 500;
-  if the SPEC doesn't define it, propose a spec change on `main`.
+- Google OIDC: optional and off this iteration (SPEC v0.11). Empty `SNC_GOOGLE_CLIENT_ID` →
+  `googleStart` / `googleCallback` answer 404 `not_found`; the real flow is still a stub.
 - Bank list (SPEC §4 VietQR): the static NAPAS BIN snapshot is not in the repo yet. Add it as
   package data under `src/snc/data/` with provenance in `data/README.md` (same pattern as the
   password list); a one-time snapshot of `https://api.vietqr.io/v2/banks` is the expected
   source. Never fetch it at runtime. VietQR itself needs no external account or API.
-- Public origin: the domain `snc.sarl` is owned, but the app host (apex vs subdomain) is not
-  chosen, so `SNC_PUBLIC_BASE_URL` for prod is TBD. The `__Host-` session cookie requires HTTPS.
+- Public origin: `https://snc.sarl` on Fly.io (SPEC v0.11 §1/§7); `SNC_CLIENT_IP_HEADER=fly-client-ip` there.
 - `deploy/` (SPEC §7: Caddy, Compose, `pg_dump` backups) does not exist yet.
