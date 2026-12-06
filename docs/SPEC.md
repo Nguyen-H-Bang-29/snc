@@ -1,6 +1,7 @@
 # SNC — Master Spec
 
-Status: **draft v0.9** (2026-12-05: password login + manager-issued reset links, so email is not a single point of failure;
+Status: **draft v0.10** (2026-12-06: OTP mail sent in the background; 503 only while the relay is known down;
+v0.9: password login + manager-issued reset links, so email is not a single point of failure;
 v0.8: weekly repeat on create, home = calendar + debts, secondary in Me;
 v0.7: no event end time, RSVP cutoff or late-leave this iteration;
 v0.6: bill creator = creditor, payment method required up front;
@@ -130,10 +131,13 @@ Setting, changing or resetting a password deletes all of the user's other sessio
 recovers via Google/OTP). Token: 32 random bytes, stored as SHA-256, single use, 24 h, and a new one replaces any
 unused one. Redeeming requires the target to be active. The link carries no secret beyond the token, so it is
 as sensitive as a session: the UI says to send it only to that person.
-Delivery failure: if the mail relay fails *transiently* while sending a code, `otp/request` returns 503
-`email_unavailable` with `Retry-After` (the OTP row is not kept, so the send budget is not consumed). This can
-reveal that an email has an account, but only during a relay outage: accepted trade-off for a ~40-person circle.
-A *permanent* rejection (e.g. 550 unknown mailbox) still returns 204 and is logged, so it never leaks existence.
+Delivery: `otp/request` stores the code, returns 204 and sends the mail in the background, so its response time does
+not depend on whether the email is eligible. A send that still fails transiently after its retries deletes the OTP
+row (the send budget is not consumed); a *permanent* rejection (e.g. 550 unknown mailbox) is logged and the row kept.
+Either way the client sees nothing, so the UI offers "resend" and says the code only reaches registered emails.
+While the relay is *known down* (the last 3 sends all failed transiently, within 5 min), `otp/request` returns 503
+`email_unavailable` with `Retry-After` for every request: it depends on relay health only, never on the email.
+Best effort: a code whose send was pending when the process stopped is lost; the user requests another.
 
 **Money.** Integer VND (`bigint`), never floats. Units: member share = 1 + guests (event-derived) or 1.
 `equal` split uses the **largest-remainder method** at 1,000 ₫ granularity: floor each share to

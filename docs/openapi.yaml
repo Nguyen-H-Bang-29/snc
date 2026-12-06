@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.9.0
+  version: 0.10.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -46,7 +46,8 @@ paths:
       description: |
         Always 204 if the request is well-formed and not rate-limited, so the response does not reveal
         whether the email exists. A code is sent only if the email belongs to an active user or
-        invite_token is a valid, unredeemed invite.
+        invite_token is a valid, unredeemed invite. The mail is sent after the response (SPEC §4
+        Delivery), so 204 does not mean it was delivered.
       security: []
       requestBody:
         required: true
@@ -60,7 +61,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503':
-          description: 'Mail relay temporarily failing (code: email_unavailable) or another dependency down (code: service_unavailable).'
+          description: 'Mail relay known to be down, independent of the email (code: email_unavailable), or another dependency down (code: service_unavailable).'
           headers:
             Retry-After: { $ref: '#/components/headers/RetryAfter' }
           content:
