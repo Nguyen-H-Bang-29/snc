@@ -233,8 +233,8 @@ decompression-bomb guard). The server re-encodes it (PNG → PNG keeping alpha, 
 orientation applied first) to strip metadata (EXIF location etc.). The image must contain a readable QR code
 (ISO/IEC 18004), else 422 `qr_not_found`; any payload is accepted (bank VietQR or a wallet's QR), and when there
 are several the largest is used. The server stores **only the QR**: the region inside its four corners plus a
-4-module quiet zone (ISO/IEC 18004 §5.3.8, filled white where the photo ends), warped to an upright square, so a
-screenshot or tilted photo becomes a clean code. If that crop no longer decodes, the whole re-encoded image is
+quiet zone of at least 4 modules (ISO/IEC 18004; taken from the image, white where the image ends; transparency
+flattened onto white), warped to an upright square, so a screenshot or tilted photo becomes a clean code. If that crop no longer decodes, the whole re-encoded image is
 stored instead.
 
 **Media storage.** Re-encoded images are objects in an S3-compatible bucket (production: Cloudflare R2), never in
