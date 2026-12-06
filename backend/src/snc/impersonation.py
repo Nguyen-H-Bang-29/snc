@@ -38,6 +38,7 @@ class Started:
     target: User
     token: str  # raw cookie value of the target's impersonation session
     expires_at: datetime
+    actor_seconds_left: int  # Max-Age for the parked actor token: the actor session's remainder
 
 
 async def start(db: AsyncSession, me: Principal, target_id: UUID) -> Started:
@@ -48,6 +49,9 @@ async def start(db: AsyncSession, me: Principal, target_id: UUID) -> Started:
     if not active:
         raise ApiError(403, "forbidden", "That member is cut.")
     now = datetime.now(UTC)
+    actor_expires = (
+        await db.execute(select(Session.expires_at).where(Session.token_hash == me.session_hash))
+    ).scalar_one()
     row = Impersonation(
         actor_id=me.user_id, target_id=target.id, started_at=now, expires_at=now + TTL
     )
@@ -65,7 +69,12 @@ async def start(db: AsyncSession, me: Principal, target_id: UUID) -> Started:
         )
     )
     await db.flush()
-    return Started(target=target, token=token, expires_at=row.expires_at)
+    return Started(
+        target=target,
+        token=token,
+        expires_at=row.expires_at,
+        actor_seconds_left=max(0, int((actor_expires - now).total_seconds())),
+    )
 
 
 Ended = Principal | Literal["gone", "foreign"]

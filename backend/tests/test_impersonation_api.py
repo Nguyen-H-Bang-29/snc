@@ -103,6 +103,23 @@ async def test_manager_acts_as_member_with_banner_data(
     assert timedelta(minutes=59) < row.expires_at - datetime.now(UTC) <= timedelta(hours=1)
 
 
+async def test_parked_actor_token_lives_only_as_long_as_the_actor_session(
+    api: AsyncClient, db: AsyncSession, tree: Tree
+) -> None:
+    own = await _as(api, db, tree.a)
+    await db.execute(
+        update(Session)
+        .where(Session.token_hash == hash_token(own))
+        .values(expires_at=datetime.now(UTC) + timedelta(hours=5))
+    )
+    resp = await _impersonate(api, tree.b)
+    header = next(
+        h for h in resp.headers.get_list("set-cookie") if h.startswith(IMPERSONATOR_COOKIE)
+    )
+    max_age = int(header.split("Max-Age=")[1].split(";")[0])
+    assert 5 * 3600 - 60 < max_age <= 5 * 3600
+
+
 async def test_root_can_impersonate_anyone_below(
     api: AsyncClient, db: AsyncSession, tree: Tree
 ) -> None:

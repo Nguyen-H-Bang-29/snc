@@ -402,7 +402,9 @@ async def impersonate_user(
 ) -> Me:
     started = await impersonation.start(db, me, id)
     actor = await _me(db, me)
-    set_session_cookie(response, own_token, name=IMPERSONATOR_COOKIE)
+    set_session_cookie(
+        response, own_token, name=IMPERSONATOR_COOKIE, max_age=started.actor_seconds_left
+    )
     set_session_cookie(response, started.token, max_age=int(impersonation.TTL.total_seconds()))
     return Me.from_user(
         started.target, UserRef(id=actor.id, display_name=actor.display_name, active=True)
