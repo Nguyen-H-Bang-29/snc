@@ -225,7 +225,8 @@ export interface paths {
         head?: never;
         /**
          * Update display name and/or receiving bank account
-         * @description bank: null is refused (409 payment_method_in_use) if it is your last payment method and you are the creditor of an open bill.
+         * @description bank: null is refused (409 payment_method_in_use) if it is your last payment method and you are
+         *     the creditor of an open bill. Any bank change while impersonating: 403 impersonation_forbidden.
          */
         patch: operations["updateMe"];
         trace?: never;
@@ -279,13 +280,14 @@ export interface paths {
          * Upload or replace my static QR image (SPEC §4)
          * @description Raw image body. The only mutation not sent as JSON: image/png and image/jpeg are not
          *     CORS-safelisted, so the CSRF defence still holds. Type is checked by magic bytes; the server
-         *     re-encodes to strip metadata.
+         *     re-encodes to strip metadata. 403 impersonation_forbidden while impersonating.
          */
         put: operations["putPayQr"];
         post?: never;
         /**
          * Remove my static QR image. Idempotent.
-         * @description Refused (409 payment_method_in_use) if it is your last payment method and you are the creditor of an open bill.
+         * @description Refused (409 payment_method_in_use) if it is your last payment method and you are the creditor
+         *     of an open bill; 403 impersonation_forbidden while impersonating.
          */
         delete: operations["deletePayQr"];
         options?: never;
@@ -910,7 +912,7 @@ export interface components {
             actor: components["schemas"]["UserRef"];
             started_at: components["schemas"]["Timestamp"];
             expires_at: components["schemas"]["Timestamp"];
-            /** @description null if it was never ended explicitly (it then lapsed at expires_at). */
+            /** @description Set by endImpersonation. null: not ended that way (it lapsed at expires_at, or a cut or password change ended it early). */
             ended_at: components["schemas"]["Timestamp"] | null;
         };
         MePatch: {
@@ -1689,6 +1691,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["ValidationFailed"];
@@ -1773,6 +1776,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["ValidationFailed"];
@@ -1797,6 +1801,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             415: components["responses"]["UnsupportedMediaType"];
             500: components["responses"]["InternalError"];

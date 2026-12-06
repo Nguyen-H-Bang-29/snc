@@ -16,8 +16,10 @@ export default defineConfig({
 		})
 	],
 	server: {
-		// Same-origin in prod (Caddy); in dev, proxy /api to the FastAPI backend.
-		proxy: { '/api': process.env.SNC_API_ORIGIN ?? 'http://localhost:8000' }
+		// Same-origin in prod (the API serves the SPA, SPEC §7); in dev, proxy /api to FastAPI.
+		proxy: { '/api': process.env.SNC_API_ORIGIN ?? 'http://localhost:8000' },
+		// e2e builds write build/ while dev runs; watching it causes reload storms.
+		watch: { ignored: ['**/build/**'] }
 	},
 	test: {
 		expect: { requireAssertions: true },
