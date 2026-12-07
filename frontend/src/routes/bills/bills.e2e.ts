@@ -494,6 +494,37 @@ test('from an event: going attendees with their guests, host only if they went (
 	await expect(page.getByRole('note')).toHaveText('Không thêm được Tú: không còn là thành viên.');
 });
 
+test('from an event as an attendee, not the host: prefilled, and the creator is the creditor (v0.21 B10)', async ({
+	page
+}) => {
+	const rsvp = (id: string, units = 1) => ({
+		user: ref(id),
+		guests: units - 1,
+		units,
+		status: 'going',
+		joined_at: '2026-12-01T00:00:00Z',
+		left_at: null
+	});
+	const api = await fakeBills(page, {
+		event: { id: 'e1', title: 'Cầu lông T7', host: ref('u2'), roster: [rsvp('u2'), rsvp('u1', 2)] }
+	});
+	await page.goto('/bills/new?event=e1');
+	await expect(page.getByLabel('Tên', { exact: true })).toHaveValue('Cầu lông T7');
+	await expect(page.getByRole('checkbox', { name: 'An (bạn)' })).toBeChecked();
+	await expect(page.getByRole('checkbox', { name: 'Minh' })).toBeChecked();
+	await page.getByLabel('Tổng tiền (₫)').fill('90.000');
+	await page.getByRole('button', { name: 'Tạo hoá đơn' }).click();
+	await expect(page).toHaveURL(/\/bills\/b1$/);
+	await expect(page.locator('.meta')).toContainText('Người nhận: bạn');
+	expect(api.sent.find((c) => c.method === 'POST' && c.path === '/api/bills')?.body).toMatchObject({
+		event_id: 'e1',
+		participants: [
+			{ user_id: 'u1', units: 2 },
+			{ user_id: 'u2', units: 1 }
+		]
+	});
+});
+
 test('a mutation after the session ended goes to login and back here', async ({ page }) => {
 	const api = await fakeBills(page);
 	await page.goto('/bills/new');

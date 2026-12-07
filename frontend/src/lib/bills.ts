@@ -146,8 +146,9 @@ export function blankBill(users: readonly UserRef[], me: UserRef): BillFormState
 }
 
 /**
- * B10: prefill from an event: going attendees with 1 + guests units; the host (creditor) is
- * selected iff they went (SPEC §4 Money). Waitlisted people didn't play, so they aren't picked.
+ * B10: prefill from an event: going attendees with 1 + guests units. `me` is whoever creates the
+ * bill (the creditor): the host or anyone going (v0.21), selected iff they went (SPEC §4 Money).
+ * Waitlisted people didn't play, so they aren't picked.
  */
 export function billFromEvent(
 	event: Schemas['Event'],

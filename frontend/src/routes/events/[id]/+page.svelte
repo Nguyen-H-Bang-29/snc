@@ -11,6 +11,7 @@
 	import Roster from '#lib/components/Roster.svelte';
 	import RsvpPanel from '#lib/components/RsvpPanel.svelte';
 	import { eventShareText, openSpots } from '#lib/eventShare.js';
+	import { activeRsvp } from '#lib/rsvp.js';
 	import { dayKey, formatDayKey, formatTime } from '#lib/format.js';
 	import type { PageProps } from './$types';
 
@@ -20,6 +21,8 @@
 	let event = $derived(data.event);
 
 	const isHost = $derived(event.host.id === data.meId);
+	/** B10 (v0.21): the host, or anyone going. The waitlist did not play, so it cannot bill. */
+	const canBill = $derived(isHost || activeRsvp(event.my_rsvp)?.status === 'going');
 	const cancelled = $derived(event.cancelled_at !== null);
 	/** SPEC v0.14: edits and cancels of a series first ask "this" or "this and following" (B9). */
 	const inSeries = $derived(event.series_id !== null);
@@ -159,8 +162,8 @@
 		<button type="button" class="secondary" disabled={busy} onclick={() => (repeatSheet = true)}>
 			Lặp lại…
 		</button>
-		{#if isHost}
-			<!-- B10: bill prefilled with the going roster; the host is the creditor. -->
+		{#if canBill}
+			<!-- B10: bill prefilled with the going roster; whoever creates it is the creditor. -->
 			<a class="secondary" href="/bills/new?event={event.id}">Tạo hoá đơn</a>
 		{/if}
 	</nav>

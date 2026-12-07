@@ -1059,7 +1059,7 @@ export interface components {
          *     non-creditor. The caller is always the creditor. equal ignores amount_vnd; exact requires
          *     amount_vnd on every participant with sum = total_vnd. Include the caller in participants for
          *     them to bear a share (SPEC §4).
-         *     event_id must refer to an existing event.
+         *     event_id must refer to an existing event; the caller need not be its host (SPEC v0.21 B10).
          */
         BillDraft: {
             title: string;
