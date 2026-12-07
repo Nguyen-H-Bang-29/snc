@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Response
 
-from snc import balances, banks, bill_views, bills, isolation
+from snc import balances, banks, bill_views, bills, isolation, reminders
 from snc.auth import CurrentUser
 from snc.db import DbSession
+from snc.mail.deps import Mailer
 from snc.media import Media
-from snc.routers._common import Cursor, Limit
+from snc.reminders import ReminderBudget
+from snc.routers._common import AppSettings, Cursor, Limit
 from snc.schemas.bills import (
     Balances,
     Bank,
@@ -45,8 +48,26 @@ async def list_bills(
 
 
 @router.post("/bills", tags=["bills"], operation_id="createBill", status_code=201)
-async def create_bill(body: BillDraft, me: CurrentUser, db: DbSession, response: Response) -> Bill:
-    bill = await bills.create(db, me, body)
+async def create_bill(
+    body: BillDraft,
+    me: CurrentUser,
+    db: DbSession,
+    response: Response,
+    settings: AppSettings,
+    mailer: Mailer,
+    budget: ReminderBudget,
+    background: BackgroundTasks,
+    remind: Annotated[bool, Query()] = False,
+) -> Bill:
+    created = await bills.create(db, me, body, reminders=budget if remind else None)
+    bill = created.bill
+    if created.remind:
+        # Background tasks run after the response, and DbSession commits before it
+        # (scope="function"), so the bill exists before its mail can arrive.
+        emails = await reminders.compose(
+            db, bill, created.remind, base_url=settings.public_base_url
+        )
+        background.add_task(reminders.deliver, emails, mailer)
     response.headers["Location"] = f"/api/bills/{bill.id}"
     return await bill_views.view(db, bill, me.user_id)
 

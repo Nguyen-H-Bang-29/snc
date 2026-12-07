@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from html import escape
 from typing import Final
 
 from snc.mail.contract import OutgoingEmail
 
 _OTP_RE: Final = re.compile(r"[0-9]{6}")
+_MAX_SUBJECT: Final = 200  # OutgoingEmail's limit
 
 
 def otp_email(to: str, code: str, *, ttl_minutes: int) -> OutgoingEmail:
@@ -39,3 +41,46 @@ def otp_email(to: str, code: str, *, ttl_minutes: int) -> OutgoingEmail:
         "</div>"
     )
     return OutgoingEmail(to=to, subject=f"{code} là mã đăng nhập SNC của bạn", text=text, html=html)
+
+
+def _one_line(value: str) -> str:
+    """Member-typed text for a header: whitespace runs (CR/LF included) become one space."""
+    return " ".join(value.split())
+
+
+def _vnd(amount_vnd: int) -> str:
+    """Integer VND the way the app shows it: 1.234.000 ₫."""
+    return f"{amount_vnd:,}".replace(",", ".") + " ₫"
+
+
+def bill_reminder_email(
+    to: str, *, creditor: str, title: str, no: int, amount_vnd: int, url: str
+) -> OutgoingEmail:
+    """One-off bill reminder (SPEC v0.20 C6): who asks, what for, the recipient's own amount and
+    the link to the bill page, where the QR is. No payment details in the mail itself.
+
+    ``creditor`` and ``title`` are member-typed: flattened to one line for the subject (header
+    injection) and escaped in the HTML body.
+    """
+    who, what, amount = _one_line(creditor), _one_line(title), _vnd(amount_vnd)
+    subject = f"{who} nhờ bạn trả {amount} ({what})"
+    if len(subject) > _MAX_SUBJECT:
+        subject = subject[: _MAX_SUBJECT - 2] + "…)"
+    text = (
+        f"{who} đã tạo hoá đơn “{title}” (HĐ #{no}) và nhờ bạn trả {amount}.\n"
+        "\n"
+        "Mở hoá đơn để quét mã và trả:\n"
+        f"{url}\n"
+        "\n"
+        "Trả xong, hãy bấm “Đã trả” trong hoá đơn. Email này chỉ gửi một lần.\n"
+    )
+    html = (
+        '<div style="font-family:sans-serif;font-size:16px;line-height:1.5">'
+        f"<p>{escape(who)} đã tạo hoá đơn “{escape(title)}” (HĐ #{no}) và nhờ bạn trả:</p>"
+        f'<p style="font-size:28px;font-weight:bold">{amount}</p>'
+        f'<p><a href="{escape(url)}">Mở hoá đơn để quét mã và trả</a><br>{escape(url)}</p>'
+        '<p style="color:#666">Trả xong, hãy bấm “Đã trả” trong hoá đơn. '
+        "Email này chỉ gửi một lần.</p>"
+        "</div>"
+    )
+    return OutgoingEmail(to=to, subject=subject, text=text, html=html)

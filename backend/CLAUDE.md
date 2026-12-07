@@ -40,6 +40,8 @@ uv run alembic check                  # models ↔ migrations drift
 - `bills.py` bill writes (create/replace/void/share status/payment); every mutation locks the bill
   row · `bill_views.py` wire views + C8 list (keyset on `bills.no`) · pure: `split.py`
   (largest remainder), `vietqr.py` (EMVCo payload, CRC, memo), `textfold.py` (ASCII fold)
+- `reminders.py` SPEC v0.20 C6 one-off bill reminder: `DailyBudget` (in-process cap,
+  `SNC_REMINDER_DAILY_CAP`), `compose`, background `deliver`; `bills.create` decides who is mailed
 - `pay_methods.py` bank account / static QR + the §4 invariant (user row lock, shared with
   `bills.create`) · `qrimage.py` sniff + re-encode (Pillow) + find/straighten/crop the QR (zxing-cpp; tests build codes with `tests/qr.py`) · `banks.py` NAPAS snapshot loader
 - `media.py` SPEC §4 Media storage (obstore): `MediaStore` put/remove/discard/listing, random
@@ -91,7 +93,8 @@ Secrets come only from env / `.env` (git-ignored, mode 600). Never commit them o
   (SPF `-all`, DMARC `p=reject; sp=reject`), so mail from the apex is rejected. The subdomain
   has its own DMARC (`p=none`, relaxed); tightening it is a DNS change, not a code change.
 - Free tier: 100 emails/day, 3,000/month. The SPEC §4 OTP rate limits must keep real traffic
-  far below that; don't add other outgoing mail without revisiting this.
+  far below that. The only other mail is the bill reminder (SPEC v0.20 C6), capped at
+  `SNC_REMINDER_DAILY_CAP` (default 50/24 h); don't add more outgoing mail without revisiting this.
 - A developer's local `.env` may point at Resend (real mail, uses quota) or Mailpit (the
   commented line). Tests never use either: SMTP tests use the in-process server in
   `tests/mail/smtp_server.py`, endpoint tests `MemoryEmailSender`. Never add a test that
