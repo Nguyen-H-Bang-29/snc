@@ -202,7 +202,10 @@ test('create (with weekly repeat) -> join -> waitlist -> promote', async ({ page
 	// Huy arrives: full, so he goes to the waitlist.
 	api.as.id = 'u2';
 	await page.reload();
-	await expect(page.getByLabel('Sửa sự kiện')).toHaveCount(0); // not host
+	// Wait for Huy's page first: right after a reload nothing is rendered, and any count is 0.
+	await expect(page.getByRole('button', { name: 'Vào danh sách chờ' })).toBeVisible();
+	// Not host. By role and exact name: the closed scope sheet is labelled "Sửa sự kiện lặp lại".
+	await expect(page.getByRole('button', { name: 'Sửa sự kiện', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Vào danh sách chờ' }).click();
 	await expect(page.getByText('Bạn đang chờ chỗ · thứ 1')).toBeVisible();
 
