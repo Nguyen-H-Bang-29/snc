@@ -14,6 +14,30 @@ Rules
 
 ## Open
 
+### F12 · frontend · event form date/time inputs still break on iOS (iPhone 17, Safari and Brave) (2026-12-07)
+- **From** main (reported by Bang on his phone, after the v5 deploy of `d96b560`) · **Owner** frontend
+- **Evidence**
+  - Production serves the PR #10 fix: `EventForm` CSS has `.pair { grid-template-columns: minmax(0,1fr) minmax(0,1fr) }`
+    and `min-width: 0` on `input[type=date|time]`. Bang still sees the problem on an iPhone 17 in Safari and in
+    Brave (both WebKit on iOS), so it is not a stale build.
+  - Chromium is fine: `/events/new` rendered from `main` at 360 and 320 px (mobile emulation) has no horizontal
+    scroll; date and time are 158 px each in a 328 px row at 360.
+  - Likely cause (not reproduced: no iOS WebKit here, and Playwright's Linux WebKit does not draw iOS date
+    controls): `frontend/src/lib/components/EventForm.svelte` styles the two inputs without
+    `appearance: none`. iOS draws native date/time inputs as inline-flex controls sized by their inner
+    `::-webkit-date-and-time-value`, which ignores `width: 100%` / `min-width: 0` and centres the value.
+- **Expected** At 360 px on iOS Safari the Ngày / Giờ pair fits its row like the other fields (CLAUDE.md: mobile-first
+  at 360 px). Try on the two inputs: `-webkit-appearance: none; appearance: none; display: block;
+  max-width: 100%; box-sizing: border-box`, plus `::-webkit-date-and-time-value { text-align: start }`. Keep
+  the 16 px font (no focus zoom) and the 52 px min-height (an empty iOS date input collapses otherwise).
+  Check on a real iPhone before closing: the e2e suite runs Chromium only, so it can't catch this.
+- **Symptom** (Bang's screenshot, iPhone 17 Safari, vi locale, `/events/new`): the two grid columns are right
+  (the Ngày and Giờ labels sit at 4 % and 52 % of the width), but each input is wider than its column. The date
+  input ("ngày 7 thg 12, 2026") runs across the gap and touches the time input; the time input ("19:00") runs
+  off the right edge of the screen, its right border not visible. Both values are centred. Every other field
+  ends at the normal right margin, so only `input[type=date|time]` ignore `width: 100%`.
+- **Meanwhile** The form works; only its layout is off on iOS.
+
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
 - **Done** (by the backend session, with Bang's temporary token, 2026-12-06)
