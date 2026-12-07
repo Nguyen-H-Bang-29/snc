@@ -4,8 +4,14 @@ import type { components, paths } from './schema';
 export type Schemas = components['schemas'];
 export type Problem = Schemas['Problem'];
 
+/**
+ * The fetch of calls made outside a load function. A named wrapper, so middleware can tell them from
+ * a load's calls, which pass SvelteKit's `fetch` (reauth.ts).
+ */
+export const clientFetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init);
+
 /** Same-origin API (SPEC §1 Hosting): the session cookie rides along; no CORS, no tokens in JS. */
-export const api = createClient<paths>({ baseUrl: '/api' });
+export const api = createClient<paths>({ baseUrl: '/api', fetch: clientFetch });
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
