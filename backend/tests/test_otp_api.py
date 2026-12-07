@@ -244,9 +244,9 @@ async def test_child_invite_creates_user_under_inviter(
     assert user.path.startswith(tree.a.path + ".")
     assert user.path.count(".") == 2
     assert user.email_verified_at is not None
-    invite = await db.scalar(select(Invite).where(Invite.redeemed_by == user.id))
+    invite = await db.get(Invite, user.invite_id)
     assert invite is not None
-    assert invite.redeemed_at is not None
+    assert invite.inviter_id == tree.a.id
 
 
 async def test_peer_invite_places_user_under_inviters_parent(
@@ -263,16 +263,26 @@ async def test_peer_invite_places_user_under_inviters_parent(
     assert (user.parent_id, user.invited_by) == (tree.a.id, tree.b.id)
 
 
-async def test_invite_is_single_use(
+async def test_invite_is_reusable_until_revoked(
     api: AsyncClient, db: AsyncSession, tree: Tree, outbox: MemoryEmailSender
 ) -> None:
+    """SPEC v0.23: a second person gets a code and joins with the same link; after a revoke the
+    request still answers 204 but sends nothing."""
+    second, third = "second@example.com", "third@example.com"
     token = await _invite(api, db, tree.a, "child")
     await _request(api, NEWCOMER, invite=token)
     assert (await _verify(api, NEWCOMER, _code(outbox, NEWCOMER), invite=token)).status_code == 200
     api.cookies.clear()
 
-    assert (await _request(api, "second@example.com", invite=token)).status_code == 204
-    assert all(m.to != "second@example.com" for m in outbox.outbox)
+    assert (await _request(api, second, invite=token)).status_code == 204
+    joined = await _verify(api, second, _code(outbox, second), invite=token)
+    api.cookies.clear()
+    await db.execute(update(Invite).values(revoked_at=func.now()))
+    late = await _request(api, third, invite=token)
+
+    assert (joined.status_code, joined.json()["is_new"]) == (200, True)
+    assert late.status_code == 204
+    assert all(m.to != third for m in outbox.outbox)
 
 
 async def test_code_without_invite_cannot_create_account(
@@ -306,7 +316,7 @@ async def test_existing_member_with_invite_signs_in_and_leaves_invite_unused(
 
     assert resp.status_code == 200
     assert resp.json()["is_new"] is False
-    assert await db.scalar(select(func.count()).where(Invite.redeemed_at.is_not(None))) == 0
+    assert await db.scalar(select(func.count()).where(User.invite_id.is_not(None))) == 0
 
 
 # ---------------------------------------------------------------- rate limit

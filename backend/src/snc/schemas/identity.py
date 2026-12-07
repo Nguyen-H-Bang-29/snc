@@ -202,7 +202,7 @@ class UserPatch(RequestModel):
 
 
 # ---------------------------------------------------------------- invites
-InviteStatus = Literal["pending", "redeemed", "expired", "revoked"]
+InviteStatus = Literal["active", "expired", "revoked"]
 
 
 class InviteCreate(RequestModel):
@@ -214,14 +214,20 @@ class InvitePublic(ResponseModel):
     expires_at: Timestamp
 
 
+class InviteJoin(ResponseModel):
+    user: UserRef
+    joined_at: Timestamp
+
+
 class Invite(ResponseModel):
+    """``joined``: everyone who joined through the link, oldest first (SPEC v0.23 §4 Invites)."""
+
     id: UUID
     status: InviteStatus
     placement: InvitePlacement
     created_at: Timestamp
     expires_at: Timestamp
-    redeemed_by: UserRef | None
-    redeemed_at: Timestamp | None
+    joined: list[InviteJoin]
 
 
 class InviteCreated(ResponseModel):

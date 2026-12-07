@@ -214,8 +214,9 @@ async def test_signup_errors(api: AsyncClient, db: AsyncSession, tree: Tree) -> 
 
     assert (await _signup(api, token)).status_code == 201
     api.cookies.clear()
-    used = await _signup(api, token, email="second@example.com")
-    assert (used.status_code, used.json()["code"]) == (409, "invite_redeemed")
+    again = await _signup(api, token, email="second@example.com")
+    assert again.status_code == 201  # reusable (SPEC v0.23); see tests/test_invites_reusable.py
+    api.cookies.clear()
 
     bogus = await _signup(api, "not-a-token")
     assert (bogus.status_code, bogus.json()["code"]) == (400, "invite_invalid")
@@ -324,19 +325,19 @@ async def test_lookup_dead_invites_is_404_invite_invalid(
 
 
 async def test_list_invites_with_statuses(api: AsyncClient, db: AsyncSession, tree: Tree) -> None:
-    redeemed = await _invite(api, db, tree.a)
-    await _signup(api, redeemed)
+    used = await _invite(api, db, tree.a)
+    await _signup(api, used)
     api.cookies.clear()
-    await _invite(api, db, tree.a)  # pending, newest
+    await _invite(api, db, tree.a)  # nobody joined yet, newest
     await _invite(api, db, tree.b)  # someone else's
 
     resp = await (await _as(api, db, tree.a)).get("/api/invites")
 
     assert resp.status_code == 200
     rows = resp.json()
-    assert [r["status"] for r in rows] == ["pending", "redeemed"]
-    assert rows[1]["redeemed_by"]["display_name"] == "newcomer"
-    assert rows[0]["redeemed_by"] is None
+    assert [r["status"] for r in rows] == ["active", "active"]
+    assert [j["user"]["display_name"] for j in rows[1]["joined"]] == ["newcomer"]
+    assert rows[0]["joined"] == []
 
 
 async def test_revoke_invite(api: AsyncClient, db: AsyncSession, tree: Tree) -> None:
@@ -357,8 +358,8 @@ async def test_revoke_rules(api: AsyncClient, db: AsyncSession, tree: Tree) -> N
     api.cookies.clear()
     owner = await _as(api, db, tree.a)
     (row,) = (await owner.get("/api/invites")).json()
-    redeemed = await owner.delete(f"/api/invites/{row['id']}", headers=JSON_CT)
-    assert (redeemed.status_code, redeemed.json()["code"]) == (409, "invite_redeemed")
+    used = await owner.delete(f"/api/invites/{row['id']}", headers=JSON_CT)
+    assert used.status_code == 204  # revocable after joins (SPEC v0.23)
 
     api.cookies.clear()
     other = await _as(api, db, tree.c)

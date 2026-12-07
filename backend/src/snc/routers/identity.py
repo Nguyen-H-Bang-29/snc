@@ -46,6 +46,7 @@ from snc.schemas.identity import (
     Invite,
     InviteCreate,
     InviteCreated,
+    InviteJoin,
     InvitePublic,
     LoginResult,
     Me,
@@ -331,12 +332,13 @@ async def list_invites(me: CurrentUser, db: DbSession) -> list[Invite]:
             placement=v.invite.placement,
             created_at=v.invite.created_at,
             expires_at=v.invite.expires_at,
-            redeemed_by=None
-            if v.redeemed_by is None
-            else UserRef(
-                id=v.redeemed_by[0], display_name=v.redeemed_by[1], active=v.redeemed_by[2]
-            ),
-            redeemed_at=v.invite.redeemed_at,
+            joined=[
+                InviteJoin(
+                    user=UserRef(id=j.user_id, display_name=j.display_name, active=j.active),
+                    joined_at=j.joined_at,
+                )
+                for j in v.joined
+            ],
         )
         for v in await invites.list_for(db, me)
     ]
@@ -350,12 +352,11 @@ async def create_invite(
     return InviteCreated(
         invite=Invite(
             id=invite.id,
-            status="pending",
+            status="active",
             placement=invite.placement,
             created_at=invite.created_at,
             expires_at=invite.expires_at,
-            redeemed_by=None,
-            redeemed_at=None,
+            joined=[],
         ),
         token=token,
         url=f"{settings.public_base_url.rstrip('/')}/i/{token}",

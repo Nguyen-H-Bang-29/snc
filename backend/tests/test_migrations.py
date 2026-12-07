@@ -361,3 +361,43 @@ def test_0008_normalises_stored_text_to_nfc(scratch_db_url: str) -> None:
         command.downgrade(cfg, "0007")
     finally:
         eng.dispose()
+
+
+def test_0011_moves_who_joined_from_the_invite_to_the_user(scratch_db_url: str) -> None:
+    """v0.23: invites.redeemed_by becomes users.invite_id; downgrade restores the first joiner."""
+    member, invite = "00000000-0000-0000-0000-0000000000b1", "00000000-0000-0000-0000-0000000000c1"
+    cfg = alembic_config(scratch_db_url)
+    command.upgrade(cfg, "0010")
+    eng = create_engine(scratch_db_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, display_name, email, path, parent_id, invited_by)"
+                    " VALUES (:r, 'R', 'r@x.co', 'u1', NULL, NULL),"
+                    "        (:m, 'M', 'm@x.co', 'u1.u2', :r, :r)"
+                ),
+                {"r": _R, "m": member},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO invites"
+                    " (id, token_hash, inviter_id, expires_at, redeemed_by, redeemed_at)"
+                    " VALUES (:i, '\\x01', :r, now(), :m, now())"
+                ),
+                {"i": invite, "r": _R, "m": member},
+            )
+
+        command.upgrade(cfg, "0011")
+        with eng.connect() as conn:
+            rows = conn.execute(text("SELECT id::text, invite_id::text FROM users ORDER BY path"))
+            assert [tuple(r) for r in rows] == [(_R, None), (member, invite)]
+
+        command.downgrade(cfg, "0010")
+        with eng.connect() as conn:
+            back = conn.execute(
+                text("SELECT redeemed_by::text, redeemed_at IS NOT NULL FROM invites")
+            ).one()
+            assert tuple(back) == (member, True)
+    finally:
+        eng.dispose()

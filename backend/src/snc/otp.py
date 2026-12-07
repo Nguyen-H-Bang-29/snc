@@ -207,7 +207,5 @@ async def sign_in_or_join(db: AsyncSession, email: str, invite_token: str | None
         return Verified(user=user, is_new=False)
     if invite_token is None:
         raise ApiError(400, "invite_invalid")
-    joined = await invites.join(
-        db, invite_token, email, email_verified=True, redeemed_conflict=False
-    )
+    joined = await invites.join(db, invite_token, email, email_verified=True)
     return Verified(user=joined, is_new=True)

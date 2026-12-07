@@ -255,7 +255,7 @@ async def test_another_trees_invite_signs_an_existing_member_into_their_own_tree
     assert resp.status_code == 200, resp.text
     assert (await api.get("/api/me")).json()["id"] == str(world.root_b.id)
     lookup = await api.get(f"/api/invites/lookup/{token}")
-    assert lookup.status_code == 200  # still unredeemed, usable by someone else
+    assert lookup.status_code == 200  # nobody joined through it; still usable
 
 
 def test_group_of_is_the_root_label() -> None:

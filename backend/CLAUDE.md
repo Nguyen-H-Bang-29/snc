@@ -26,7 +26,8 @@ uv run alembic check                  # models ↔ migrations drift
   derives its matrix from openapi; `tests/test_admin.py` fails on a by-id load of Event/Bill elsewhere.
 - `tree.py` SPEC §4 tree rules: `active_clause` (shared with auth), manage rule, cut/uncut
 - `invites.py` create/lookup/list/revoke and `join` (the only place a user is created from an
-  invite; OTP and password signup share it) · `lock_email` advisory lock per address
+  invite; OTP and password signup share it). Links are reusable (SPEC v0.23): `join` share-locks
+  the invite and sets `users.invite_id`, the invite row is never written by a join · `lock_email` advisory lock per address
 - `impersonation.py` SPEC §4 Impersonation (A10): start/end/history; `auth.resolve` re-checks the
   manage rule per request; `impersonation.forbid(me)` guards the member's own acts
 - `password_auth.py` login/signup/change + per-account failure throttle (in process) · `tokens.py` random token + SHA-256 at rest
