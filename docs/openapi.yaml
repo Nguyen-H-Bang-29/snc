@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.19.0
+  version: 0.20.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -873,7 +873,16 @@ paths:
       tags: [bills]
       operationId: createBill
       summary: Create a bill (standalone or from an event); the caller is the creditor
-      description: 409 creditor_no_payment if the caller has neither a bank account nor a pay-qr image.
+      description: |
+        409 creditor_no_payment if the caller has neither a bank account nor a pay-qr image.
+        remind=true emails each debtor once (SPEC v0.20 C6, §4 Bill reminder): best effort, in the
+        background, never on edit. The created log entry's payload.reminded is the number queued.
+      parameters:
+        - name: remind
+          in: query
+          required: false
+          description: Email every participant with a share, other than the caller, about this bill.
+          schema: { type: boolean, default: false }
       requestBody:
         required: true
         content:
@@ -1706,7 +1715,8 @@ components:
           type: object
           additionalProperties: true
           description: |
-            created: { draft }; edited: { before, after } (BillDraft snapshots); voided: { reason };
+            created: { draft, reminded } (reminded: integer, reminder emails queued, SPEC v0.20 C6);
+            edited: { before, after } (BillDraft snapshots); voided: { reason };
             share_paid / share_unpaid: {}.
     BillState:
       type: string

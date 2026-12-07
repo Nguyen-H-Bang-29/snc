@@ -14,6 +14,23 @@ Rules
 
 ## Open
 
+### F13 · backend + frontend · one-off bill reminder by email, Nhắc removed (SPEC v0.20 C6, openapi 0.20.0) (2026-12-07)
+- **From** main (asked by the user) · **Owner** backend (send), frontend (checkbox, cleanup)
+- **Contract** SPEC v0.20 §1 Notifications, C1, C6, §4 *Bill reminder*, §6, §8; openapi `createBill` gains the
+  query parameter `remind` (boolean, default false); `BillLogEntry.payload` of `created` gains `reminded`.
+  `BillDraft` is unchanged. No migration.
+- **Expected**
+  - **Backend:** `POST /bills?remind=true` queues one Vietnamese email per participant with amount > 0 other
+    than the creditor, sent after commit in the background; failures are logged with a masked address. A
+    deployment-wide cap (`SNC_REMINDER_DAILY_CAP`, default 50 per rolling 24 h), all or nothing per bill.
+    `created` payload carries `reminded` (0 without the flag or over the cap). Nothing on `replaceBill` or
+    `previewBill`.
+  - **Frontend:** regenerate `schema.d.ts`. The create-bill form ends with a checkbox **Gửi email nhắc**, off by
+    default, sent as `?remind=true`; not shown when editing. Remove the **Nhắc** button
+    (`src/routes/bills/[id]/+page.svelte:164`) and its share text (`src/lib/bills.ts:193`, spec and e2e). The
+    history line for `created` says how many were emailed when `payload.reminded > 0`.
+- **Meanwhile** the backend ignores an unknown query parameter, so `?remind=true` is harmless before it lands.
+
 ### F12 · frontend · event form date/time inputs still break on iOS (iPhone 17, Safari and Brave) (2026-12-07)
 - **From** main (reported by Bang on his phone, after the v5 deploy of `d96b560`) · **Owner** frontend
 - **Evidence**

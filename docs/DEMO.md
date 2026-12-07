@@ -67,7 +67,7 @@ Bill numbers are one global sequence (SPEC v0.18), so the live bill's memo is `S
 | 2 | 0:30 | B | Tap Tuesday's badminton → **Tham gia** → guest stepper +1 | One tap to join; +N for a friend. Now 8/8: the next person goes to the waitlist automatically. |
 | 3 | 1:00 | A | Home → *Cầu lông giao lưu* (recent) → **Tạo hoá đơn** → total 300.000 → **Tạo** | Prefilled from who went, guests counted as units (Lan +1 = 2 units). Live preview: 60,000 ₫ a unit, Lan 120,000 ₫. Rounded to 1,000 ₫, nothing lost. |
 | 4 | 1:30 | B | Home (now owes 197,000 ₫) → the new bill → VietQR → banking app → **Scan** | The app fills bank, account, amount and memo `SNC B<n> LAN` by itself. **Cancel before confirming.** Back in SNC: **Đã trả**. |
-| 5 | 0:45 | A | Open the bill | Lan shows paid, history says who marked it and when. **Nhắc** → share text listing Mai and Tuấn, ready for Zalo. |
+| 5 | 0:45 | A | Open the bill | Lan shows paid, history says who marked it and when. |
 | 6 | 0:45 | A | *(optional)* Tuesday event → edit → **Buổi này và các buổi sau** → 19:30 | One edit moves the rest of the series; past sessions stay as they were. |
 | 7 | 0:30 | A | *(optional)* Me → member tree | Invite tree: Quân sits beside Minh (peer invite), Phong was cut by Tuấn, who manages him. No admin panel: whoever invited you can help you. |
 

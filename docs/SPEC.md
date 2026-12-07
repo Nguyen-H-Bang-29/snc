@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.19** (2026-12-06: cancelled events leave home, its list and its calendar: `listEvents`
+Status: **draft v0.20** (2026-12-07: a bill can email its debtors once, when it is created (a checkbox on the
+form, C6); the **Nhắc** share text is gone;
+v0.19: cancelled events leave home, its list and its calendar: `listEvents`
 no longer returns them; opened by link they still show, marked;
 v0.18: one deployment can hold several separate invite trees ("groups"), an
 operator-only notion that members never see; every operation stays inside the caller's tree;
@@ -53,7 +55,7 @@ details, sign-out) live in **Me**.
 | Receiving money | Bank account → **VietQR** generated per share (amount + memo prefilled). Otherwise an uploaded **static QR image** (any bank or wallet; debtor types amount + memo). VietQR takes priority when both are set. |
 | Payment status | `unpaid` / `paid`; **either** debtor or creditor may set it. Every change is logged. |
 | Locale | Vietnamese UI only, VND only, display tz `Asia/Ho_Chi_Minh`. Code/identifiers in English. |
-| Notifications | None in v1. Share links/text into existing Zalo/Messenger groups. |
+| Notifications | Email only, and only two kinds: the login code (OTP) and the one-off bill reminder (C6). No push, nothing scheduled. Event share links/text (B7) still go into existing chat groups. |
 | Hosting | Fly.io, region `sin`: one app (the API also serves the SPA build) + one self-run Postgres 16 Machine with a volume, on Fly's private network. Same origin `https://snc.sarl` for SPA and API. |
 
 ## 2. Actors
@@ -108,13 +110,16 @@ details, sign-out) live in **Me**.
 ### C. Bills
 - **C1** Member makes a bill for money owed to them (creator = creditor): title, total (VND), participants, split
   (`equal` by units | `exact` amounts), optional link to an event. Standalone bills are first-class. Without a
-  payment method the form is replaced by a prompt to add one (§4).
+  payment method the form is replaced by a prompt to add one (§4). The form ends with one checkbox, off by
+  default: **Gửi email nhắc** (C6).
 - **C2** Debtor opens the bill → sees own amount + the creditor's QR (VietQR with amount and memo prefilled, or
   the static image with amount and memo to copy) → pays in their app → taps **Đã trả**. *2 taps.*
 - **C3** Creditor can mark any share paid/unpaid too (cash, or correcting a mistake).
 - **C4** Bill page shows per-share status and a full history timeline (who did what, when).
 - **C5** Home: total *you owe* and *you're owed*, listing open shares.
-- **C6** Creditor taps **Nhắc** → share text listing unpaid people and amounts.
+- **C6** Reminder: if the creditor ticked **Gửi email nhắc** while creating the bill, each debtor gets one email
+  (who asks, what for, their amount, a link to the bill). That is the only reminder: there is no reminder
+  button, no share text, and nothing is sent on edit or later (§4 Bill reminder).
 - **C7** The creditor can edit a bill only while **no share is paid**; otherwise void and recreate.
   Voiding is logged and keeps the bill readable.
 - **C8** Bills list of *my* bills (creditor or debtor), open ones by default; one "show settled"
@@ -237,6 +242,17 @@ Allowed actors: the debtor and the creditor. Bill is *settled* when all shares a
 **History.** Append-only `bill_log` (actor, kind, share, payload JSON, timestamp) for:
 `created, edited, voided, share_paid, share_unpaid`. Never updated or deleted.
 
+**Bill reminder.** `POST /bills?remind=true` (default `false`) emails every participant with a share
+(amount > 0) other than the creditor, once, in Vietnamese: the creditor's name, the bill title and number, the
+recipient's own amount, and a link to the bill page (`/bills/{id}`, where the QR is). No QR, bank details or other
+people's amounts in the mail. The `created` log entry records `reminded`: the number of emails queued (0 without
+the flag), so the history shows it. `PUT /bills/{id}` and `POST /bills/preview` take no such flag.
+Delivery is best effort, like OTP: the mails go out in the background after the bill is committed; a failure is
+logged (masked address) and changes nothing for the client. To protect the login-code quota of the mail relay,
+a deployment sends at most `SNC_REMINDER_DAILY_CAP` (default 50) reminder emails per rolling 24 h; a bill whose
+reminders do not fit under the cap is created normally with `reminded: 0` and sends none (all or nothing per
+bill). Login codes never count against this cap.
+
 **VietQR.** Server generates the EMVCo MPM payload (EMVCo QRCPS-MPM v1.1; NAPAS VietQR profile):
 tag 38 with GUID `A000000727`, BIN + account, service `QRIBFTTA`; currency 704; amount; country VN;
 62.08 purpose = ASCII memo `SNC B<bill_no> <name-ascii>` (≤ 25 chars); tag 63 CRC-16/CCITT-FALSE.
@@ -325,14 +341,15 @@ bill_log(id bigserial pk, bill_id fk, actor_id fk, kind, debtor_id null, payload
 | `GET /events?scope=upcoming\|past` · `POST /events` · `GET/PATCH /events/{id}` | Events |
 | `POST /events/{id}/cancel` · `POST /events/{id}/repeat` · `GET /events/{id}/ics` | Event actions |
 | `PUT /events/{id}/rsvp` `{guests}` · `DELETE /events/{id}/rsvp` | Join/update/leave |
-| `GET /bills?include_settled=` · `POST /bills` · `GET/PUT /bills/{id}` · `POST /bills/{id}/void` | Bills (PUT = full draft replacement) |
+| `GET /bills?include_settled=` · `POST /bills?remind=` · `GET/PUT /bills/{id}` · `POST /bills/{id}/void` | Bills (PUT = full draft replacement) |
 | `POST /bills/preview` | Compute split without saving (form live preview; no bill exists yet) |
 | `PUT /bills/{id}/shares/{debtor_id}/status` `{status}` | Mark paid/unpaid |
 | `GET /bills/{id}/shares/{debtor_id}/payment` | How to pay one share: VietQR payload or static image (§4) |
 | `GET /balances` | Home: owe / owed |
 | `GET /banks` | NAPAS BIN list |
 
-Share text (B7) and reminder text (C6) are composed client-side from API data; no endpoint.
+Share text (B7) is composed client-side from API data; no endpoint. The bill reminder (C6) is an email sent by
+`POST /bills?remind=true`.
 
 Errors: RFC 9457 `application/problem+json` with a machine-readable `code`; validation (schema or domain) is 422.
 Any operation may return 500 `internal_error` (unexpected failure; no internals in the body) and 503
@@ -362,7 +379,7 @@ preflight, which fails without CORS: the same defence holds.
 
 ## 8. Out of scope (v1)
 
-Netting, bank-webhook reconciliation, push/email notifications (besides OTP), recurring series,
+Netting, bank-webhook reconciliation, push/email notifications (besides OTP and the one-off bill reminder, C6), repeated or scheduled reminders, recurring series,
 multi-currency, i18n, guest accounts, invite quotas, groups visible in the app (names, switching, membership in
 more than one), Postgres row-level security for groups (isolation is enforced in the API and proven by a
 cross-group test per operation that takes an id). Deferred to a later iteration: event end time /
