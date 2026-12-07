@@ -293,8 +293,8 @@ async def test_create_invite_defaults_to_child(
     assert len(token) >= 22  # >= 128 bits, base64url
     assert body["url"] == f"http://localhost:5173/i/{token}"
     assert body["invite"]["placement"] == "child"
-    assert body["invite"]["status"] == "pending"
-    assert body["invite"]["redeemed_by"] is None
+    assert body["invite"]["status"] == "active"
+    assert body["invite"]["joined"] == []
     row = (
         await db.execute(select(Invite).where(Invite.token_hash == hash_token(token)))
     ).scalar_one()

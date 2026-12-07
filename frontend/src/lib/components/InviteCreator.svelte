@@ -35,7 +35,7 @@
 {#if created}
 	<ShareLink url={created.url} text="Mời bạn tham gia SNC:" />
 	<p class="meta">
-		Dùng một lần, hết hạn {formatDateTime(created.invite.expires_at)} ·
+		Nhiều người dùng được link này, đến {formatDateTime(created.invite.expires_at)} ·
 		{created.invite.placement === 'peer' ? 'ngang hàng với bạn' : 'dưới bạn'}
 	</p>
 	<button type="button" class="link" onclick={() => (created = null)}>Tạo link khác</button>
@@ -53,6 +53,9 @@
 			</label>
 		</fieldset>
 	{/if}
+	<p class="meta before">
+		Một link dùng được cho nhiều người trong 7 ngày: gửi vào nhóm chat là đủ.
+	</p>
 	<button type="button" class="primary" onclick={create} disabled={busy}>
 		{busy ? 'Đang tạo…' : 'Tạo link mời'}
 	</button>
@@ -91,6 +94,9 @@
 	}
 	.primary {
 		width: 100%;
+	}
+	.meta.before {
+		margin: 0 0 var(--space-3);
 	}
 	.meta {
 		margin: var(--space-2) 0 0;

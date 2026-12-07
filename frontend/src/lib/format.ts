@@ -44,6 +44,16 @@ export function formatTime(instant: string | Date): string {
 	return timeFmt.format(new Date(instant));
 }
 
+/** "19:00–21:00" (en dash) when the event has an end, else "19:00" (SPEC §4 End time). */
+export function formatTimeRange(
+	start: string | Date,
+	end: string | Date | null | undefined
+): string {
+	return end === null || end === undefined
+		? formatTime(start)
+		: `${formatTime(start)}–${formatTime(end)}`;
+}
+
 /** e.g. "Thứ Bảy, 12/12" for a day key. Noon UTC keeps the date stable in UTC+7. */
 export function formatDayKey(key: string): string {
 	const label = dayFmt.format(new Date(`${key}T12:00:00Z`));

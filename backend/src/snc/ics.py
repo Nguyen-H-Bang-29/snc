@@ -1,4 +1,5 @@
-"""RFC 5545 iCalendar export for one event (B8): DTSTART only, no DTEND (SPEC v0.7).
+"""RFC 5545 iCalendar export for one event (B8): DTSTART, and DTEND when the event has an end
+time (SPEC v0.22; without one the VEVENT has no duration, RFC 5545 §3.6.1).
 
 Hand-written rather than via a library: one VEVENT with five text properties. What RFC 5545
 requires and this module does: CRLF line ends (§3.1), lines folded at 75 octets without splitting
@@ -59,6 +60,7 @@ def render(event: Event, *, uid_domain: str, url: str, now: datetime) -> str:
         f"UID:{event.id}@{uid_domain}",
         f"DTSTAMP:{_utc(now)}",
         f"DTSTART:{_utc(event.starts_at)}",
+        f"DTEND:{_utc(event.ends_at)}" if event.ends_at is not None else "",
         f"SUMMARY:{escape_text(event.title)}",
         f"LOCATION:{escape_text(event.location)}",
         f"DESCRIPTION:{escape_text(event.notes)}" if event.notes else "",

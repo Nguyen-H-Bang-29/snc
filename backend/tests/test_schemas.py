@@ -76,9 +76,10 @@ class TestEventCreate:
                 '{"title": "T", "starts_at": "2026-12-06T19:00:00", "location": "Sân A"}'
             )
 
-    @pytest.mark.parametrize("field", ["ends_at", "rsvp_cutoff"])
+    @pytest.mark.parametrize("field", ["rsvp_cutoff"])
     def test_deferred_time_fields_are_unknown(self, field: str) -> None:
-        """v0.7 defers end time and RSVP cutoff, so they are rejected like any unknown field."""
+        """v0.7 defers the RSVP cutoff, so it is rejected like any unknown field (the end time
+        came back in v0.22)."""
         with pytest.raises(ValidationError, match=field):
             EventCreate.model_validate_json(
                 '{"title": "T", "location": "L", "starts_at": "2026-12-06T19:00:00+07:00",'
@@ -129,6 +130,13 @@ class TestPatches:
         patch = EventPatch.model_validate_json('{"capacity": null}')
 
         assert patch.capacity is None
+
+    def test_event_patch_end_null_clears_and_differs_from_absent(self) -> None:
+        cleared = EventPatch.model_validate_json('{"ends_at": null}')
+        untouched = EventPatch.model_validate_json('{"title": "T"}')
+
+        assert "ends_at" in cleared.model_fields_set
+        assert "ends_at" not in untouched.model_fields_set
 
     def test_event_patch_cannot_repeat(self) -> None:
         """Copies are made only on create; a patch edits one event (no series, SPEC B1)."""

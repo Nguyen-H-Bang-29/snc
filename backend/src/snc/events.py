@@ -210,6 +210,18 @@ class EventFields:
     location: str
     capacity: int | None
     notes: str
+    ends_at: datetime | None = None
+
+
+MAX_DURATION: Final = timedelta(hours=24)
+
+
+def check_end(starts_at: datetime, ends_at: datetime | None) -> None:
+    """SPEC v0.22 §4 End time: null, or ``starts_at < ends_at <= starts_at + 24 h``; else 422."""
+    if ends_at is not None and not starts_at < ends_at <= starts_at + MAX_DURATION:
+        raise ApiError(
+            422, "validation_failed", "ends_at must be after starts_at and at most 24 hours later."
+        )
 
 
 async def create(
@@ -221,7 +233,8 @@ async def create(
     series_id: UUID | None = None,
 ) -> Event:
     """B1: the event plus ``repeat_weeks`` weekly copies, in one transaction. Copies share a new
-    series id (SPEC §4 Series) unless ``series_id`` is given."""
+    series id (SPEC §4 Series) unless ``series_id`` is given. Copies keep the duration."""
+    check_end(fields.starts_at, fields.ends_at)
     if series_id is None and repeat_weeks > 0:
         series_id = uuid4()
     now = datetime.now(UTC)
@@ -231,6 +244,7 @@ async def create(
             title=fields.title,
             activity=fields.activity,
             starts_at=fields.starts_at + i * WEEK,
+            ends_at=None if fields.ends_at is None else fields.ends_at + i * WEEK,
             location=fields.location,
             capacity=fields.capacity,
             notes=fields.notes,
@@ -243,6 +257,13 @@ async def create(
     db.add_all(copies)
     await db.flush()
     return copies[0]
+
+
+def _instant(value: object, name: str) -> datetime | None:
+    """A patch value that EventPatch already validated as a Timestamp or null."""
+    if value is not None and not isinstance(value, datetime):
+        raise TypeError(f"{name} must be a datetime")
+    return value
 
 
 async def _following(db: AsyncSession, caller: Caller, event: Event) -> list[Event]:
@@ -273,24 +294,32 @@ async def update(
     scope: EditScope = "this",
 ) -> Event:
     """B9 edit. Raising or clearing capacity promotes; lowering it never demotes anyone.
-    ``following`` applies ``starts_at`` to later events as the shift from this event's old start."""
+    ``following`` applies ``starts_at`` to later events as the shift from this event's old start.
+
+    End time (SPEC v0.22 §4): what is kept is the duration. A start moved without ``ends_at``
+    carries each event's own end along; ``ends_at`` given applies to every affected event as this
+    event's new duration (null clears it). Checked on this event as it would be afterwards."""
     event = await isolation.event(db, caller, event_id, lock=True)
     _require_host(event, caller)
     _require_open(event)
     later = await _following(db, caller, event) if scope == "following" else []
-    shift = None
-    if "starts_at" in changes:
-        new_start = changes["starts_at"]
-        if not isinstance(new_start, datetime):  # EventPatch makes it a Timestamp
-            raise TypeError("starts_at must be a datetime")
-        shift = new_start - event.starts_at
-    others = {k: v for k, v in changes.items() if k != "starts_at"}
+    new_start = _instant(changes.get("starts_at"), "starts_at") or event.starts_at
+    shift = new_start - event.starts_at
+    sets_end = "ends_at" in changes
+    new_end = _instant(changes.get("ends_at"), "ends_at")
+    if not sets_end and event.ends_at is not None:
+        new_end = event.ends_at + shift
+    check_end(new_start, new_end)
+    duration = None if new_end is None else new_end - new_start
+    others = {k: v for k, v in changes.items() if k not in ("starts_at", "ends_at")}
     now = datetime.now(UTC)
     for target in [event, *later]:
         for name, value in others.items():
             setattr(target, name, value)
-        if shift is not None:
-            target.starts_at += shift
+        own = None if target.ends_at is None else target.ends_at - target.starts_at
+        kept = duration if sets_end else own
+        target.starts_at += shift
+        target.ends_at = None if kept is None else target.starts_at + kept
         target.updated_at = now
     await db.flush()
     for target in [event, *later]:
@@ -345,6 +374,7 @@ async def repeat(db: AsyncSession, caller: Caller, event_id: UUID, *, weeks: int
             title=src.title,
             activity=src.activity,
             starts_at=anchor + WEEK,
+            ends_at=None if src.ends_at is None else anchor + WEEK + (src.ends_at - src.starts_at),
             location=src.location,
             capacity=src.capacity,
             notes=src.notes,

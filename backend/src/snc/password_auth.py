@@ -59,7 +59,7 @@ async def login(db: AsyncSession, failures: SlidingWindow, email: str, password:
 async def signup(db: AsyncSession, email: str, password: str, invite_token: str) -> User:
     """passwordSignup. Invite checks come first (only invite holders can probe email_taken).
     The slow hash runs before the locks are taken, then join() re-checks under them."""
-    await invites.require_live(db, invite_token, redeemed_conflict=True)
+    await invites.require_live(db, invite_token)
     password_hash = await passwords.hash_password_async(password)
     await invites.lock_email(db, email)
     return await invites.join(
@@ -68,7 +68,6 @@ async def signup(db: AsyncSession, email: str, password: str, invite_token: str)
         email,
         password_hash=password_hash,
         email_verified=False,
-        redeemed_conflict=True,
     )
 
 

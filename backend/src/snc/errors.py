@@ -30,7 +30,6 @@ ProblemCode = Literal[
     "rate_limited",
     "otp_invalid",
     "invite_invalid",
-    "invite_redeemed",
     "cannot_invite",
     "cannot_cut_root",
     "event_cancelled",

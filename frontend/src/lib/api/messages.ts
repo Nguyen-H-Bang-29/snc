@@ -17,7 +17,7 @@ export function errorMessage(e: unknown): string {
 		case 'validation_failed':
 			return 'Thông tin chưa hợp lệ.';
 		case 'invite_invalid':
-			return 'Lời mời không hợp lệ hoặc đã hết hạn.';
+			return 'Lời mời không hợp lệ, đã hết hạn hoặc đã bị huỷ.';
 		case 'event_cancelled':
 			return 'Sự kiện đã bị huỷ.';
 		case 'guests_exceed_capacity':
@@ -30,8 +30,6 @@ export function errorMessage(e: unknown): string {
 			return 'Email hoặc mật khẩu không đúng.';
 		case 'email_taken':
 			return 'Email này đã có tài khoản. Hãy đăng nhập.';
-		case 'invite_redeemed':
-			return 'Lời mời này đã được dùng.';
 		case 'reset_invalid':
 			return 'Link đặt lại mật khẩu không hợp lệ, đã dùng hoặc đã hết hạn.';
 		case 'cannot_invite':

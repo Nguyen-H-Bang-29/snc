@@ -117,6 +117,11 @@ class User(Base):
     # Tree parent (path minus last label); differs from invited_by for peer invites (SPEC §4).
     parent_id: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
     invited_by: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
+    # The invite this user joined through (SPEC v0.23 §4 Invites); null for roots and for users
+    # created before invites recorded it. use_alter: users and invites reference each other.
+    invite_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("invites.id", use_alter=True), index=True
+    )
     path: Mapped[str] = mapped_column(Ltree(), unique=True)
     can_invite: Mapped[bool] = mapped_column(Boolean, server_default="true")
     revoked_at: Mapped[datetime | None] = _ts_null()
@@ -142,8 +147,6 @@ class Invite(Base):
     inviter_id: Mapped[uuid.UUID] = _user_fk()
     placement: Mapped[InvitePlacement] = mapped_column(Text, server_default="child")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    redeemed_by: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
-    redeemed_at: Mapped[datetime | None] = _ts_null()
     revoked_at: Mapped[datetime | None] = _ts_null()
     created_at: Mapped[datetime] = _now()
 
@@ -221,6 +224,12 @@ class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
         CheckConstraint("capacity IS NULL OR capacity >= 1", name="capacity_positive"),
+        # SPEC v0.22 §4 End time; mirrored by events.check_end (which answers 422 first).
+        CheckConstraint(
+            "ends_at IS NULL"
+            " OR (ends_at > starts_at AND ends_at <= starts_at + interval '24 hours')",
+            name="ends_at_within_a_day",
+        ),
         Index(None, "starts_at"),
         Index(None, "series_id", "starts_at"),
     )
@@ -230,6 +239,8 @@ class Event(Base):
     title: Mapped[str] = mapped_column(Text)
     activity: Mapped[str] = mapped_column(Text)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Null = open-ended (SPEC v0.22 §4 End time).
+    ends_at: Mapped[datetime | None] = _ts_null()
     location: Mapped[str] = mapped_column(Text)
     capacity: Mapped[int | None] = mapped_column(Integer)
     notes: Mapped[str] = mapped_column(Text, server_default="")

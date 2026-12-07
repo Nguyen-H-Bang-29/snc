@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { dayKey, formatDateTime, formatDayKey, formatTime, formatVnd } from './format';
+import {
+	dayKey,
+	formatDateTime,
+	formatDayKey,
+	formatTime,
+	formatTimeRange,
+	formatVnd
+} from './format';
 
 const NBSP = '\xa0';
 
@@ -19,6 +26,12 @@ describe('display time zone (UTC+7)', () => {
 	it('puts 17:30Z on the next local day', () => {
 		expect(dayKey('2026-12-12T17:30:00Z')).toBe('2026-12-13');
 		expect(formatTime('2026-12-12T17:30:00Z')).toBe('00:30');
+	});
+
+	it('shows a range only when there is an end', () => {
+		expect(formatTimeRange('2026-12-12T12:00:00Z', '2026-12-12T14:00:00Z')).toBe('19:00–21:00');
+		expect(formatTimeRange('2026-12-12T12:00:00Z', null)).toBe('19:00');
+		expect(formatTimeRange('2026-12-12T12:00:00Z', undefined)).toBe('19:00');
 	});
 
 	it('keeps 16:59Z on the same local day', () => {

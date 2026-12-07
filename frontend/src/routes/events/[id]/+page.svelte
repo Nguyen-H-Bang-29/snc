@@ -12,7 +12,7 @@
 	import RsvpPanel from '#lib/components/RsvpPanel.svelte';
 	import { eventShareText, openSpots } from '#lib/eventShare.js';
 	import { activeRsvp } from '#lib/rsvp.js';
-	import { dayKey, formatDayKey, formatTime } from '#lib/format.js';
+	import { dayKey, formatDayKey, formatTimeRange } from '#lib/format.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -126,7 +126,8 @@
 		</div>
 		<p class="when">
 			<time datetime={event.starts_at}>
-				{formatDayKey(dayKey(event.starts_at))} · <strong>{formatTime(event.starts_at)}</strong>
+				{formatDayKey(dayKey(event.starts_at))} ·
+				<strong>{formatTimeRange(event.starts_at, event.ends_at)}</strong>
 			</time>
 		</p>
 		<a class="where" href={mapsUrl} target="_blank" rel="noopener noreferrer">{event.location}</a>
