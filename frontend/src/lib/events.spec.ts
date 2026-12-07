@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RECENT_EVENT_MAX, groupByDay, recentEvents, spotsLabel } from './events';
+import { RECENT_EVENT_MAX, groupByDay, recentEvents, spotsLabel, withoutCancelled } from './events';
 
 describe('groupByDay', () => {
 	it('groups by local day and keeps input order', () => {
@@ -19,6 +19,17 @@ describe('spotsLabel', () => {
 	it('shows capacity when set', () => {
 		expect(spotsLabel(6, 12)).toBe('6/12');
 		expect(spotsLabel(6, null)).toBe('6');
+	});
+});
+
+describe('withoutCancelled', () => {
+	it('drops cancelled events and keeps the order of the rest', () => {
+		const got = withoutCancelled([
+			{ id: 'a', cancelled_at: null },
+			{ id: 'b', cancelled_at: '2026-12-06T01:00:00Z' },
+			{ id: 'c', cancelled_at: null }
+		]);
+		expect(got.map((e) => e.id)).toEqual(['a', 'c']);
 	});
 });
 
