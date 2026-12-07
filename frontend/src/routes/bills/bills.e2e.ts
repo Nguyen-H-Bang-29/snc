@@ -482,6 +482,24 @@ test('a mutation after the session ended goes to login and back here', async ({ 
 	await expect(page).toHaveURL(/\/login\?next=%2Fbills%2Fb1$/);
 });
 
+test('a fetch outside a load after the session ended also goes to login and back here', async ({
+	page
+}) => {
+	const api = await fakeBills(page, { pageSize: 1 });
+	for (const title of ['Một', 'Hai']) {
+		await page.goto('/bills/new');
+		await fillEqualBill(page);
+		await page.getByLabel('Tên', { exact: true }).fill(title);
+		await page.getByRole('button', { name: 'Tạo hoá đơn' }).click();
+		await expect(page).toHaveURL(/\/bills\/b\d$/);
+	}
+	await page.goto('/bills');
+	await expect(page.getByRole('link', { name: /Hai/ })).toBeVisible();
+	api.flags.expired = true;
+	await page.getByRole('button', { name: 'Xem thêm' }).click();
+	await expect(page).toHaveURL(/\/login\?next=%2Fbills$/);
+});
+
 test('bill list: "Xem thêm" loads the next page', async ({ page }) => {
 	await fakeBills(page, { pageSize: 1 });
 	for (const title of ['Một', 'Hai']) {
