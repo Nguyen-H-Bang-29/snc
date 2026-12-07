@@ -1,6 +1,10 @@
 # SNC — Master Spec
 
-Status: **draft v0.21** (2026-12-07: anyone going to an event, not only its host, can create a bill from it
+Status: **draft v0.23** (2026-12-07: an invite link is reusable: any number of people can join with it until it
+expires (7 d) or is revoked;
+v0.22: an event can have an optional end time (`ends_at`), shown as a time range,
+kept as a duration across a series, and exported as DTEND;
+v0.21: anyone going to an event, not only its host, can create a bill from it
 (B10); whoever creates it is the creditor;
 v0.20: a bill can email its debtors once, when it is created (a checkbox on the
 form, C6); the **Nhắc** share text is gone;
@@ -71,8 +75,8 @@ details, sign-out) live in **Me**.
 ## 3. User stories
 
 ### A. Identity & invite tree
-- **A1** Member creates an invite link (single-use, expires 7 d), placing the invitee as child (default) or
-  peer, and shares it. *2 taps.*
+- **A1** Member creates an invite link (reusable until it expires after 7 d or is revoked), placing everyone who
+  joins with it as child (default) or peer, and shares it, e.g. once into a group chat. *2 taps.*
 - **A2** Invitee opens link → Google, email + new password, or email OTP → confirm display name → home. *~3 actions.*
 - **A3** Returning user signs in with Google, email + password, or OTP; session lasts 30 d sliding.
 - **A8** Member sets or changes a password in Me (current password required once one is set).
@@ -89,8 +93,8 @@ details, sign-out) live in **Me**.
   for VietQR, and/or an uploaded QR image (PNG/JPEG ≤ 1 MiB) from any bank or wallet app. VietQR wins if both.
 
 ### B. Gatherings
-- **B1** Host creates an event: title, date + start time, location; optional capacity, activity (free text,
-  default "Cầu lông") and notes, and "repeat weekly" for 4 / 8 / 12 weeks, which creates that many
+- **B1** Host creates an event: title, date + start time, location; optional end time (§4 End time), capacity,
+  activity (free text, default "Cầu lông") and notes, and "repeat weekly" for 4 / 8 / 12 weeks, which creates that many
   copies, each +7 days, linked as one **series** (§4 Series). *1 form, fits one
   phone screen.*
 - **B2** "Repeat" asks how many weeks (chips 1 / 4 / 8 / 12, default 4) and appends that many weekly copies to the
@@ -101,8 +105,9 @@ details, sign-out) live in **Me**.
   don't fit** (first-fit), so one large group never blocks smaller ones.
 - **B5** Member sets +N guests with a stepper. *1 tap per guest.*
 - **B6** *(Deferred: RSVP cutoff and late-leave flag, see §8.)*
-- **B7** Share button produces text with link, time, place, roster, open spots.
-- **B8** Download `.ics` for an event (DTSTART only; no end time this iteration).
+- **B7** Share button produces text with link, time (a range when the event has an end time), place, roster,
+  open spots.
+- **B8** Download `.ics` for an event: DTSTART, and DTEND when the event has an end time.
 - **B9** Host edits or cancels an event. A cancelled event disappears from home (list, calendar dots, recent
   events) for everyone; opened by its link (shared, or from a bill) it still shows, marked **Đã huỷ**. In a series, Edit and Cancel
   first ask **Chỉ buổi này** (default) / **Buổi này và các buổi sau**. *+1 tap.*
@@ -145,8 +150,8 @@ bill). Listings (`getTree`, `listUsers`, `listEvents`, `listBills`, `getBalances
 and an id from another group, in a path or in a body (bill participants, `event_id`), gets exactly the response
 of an unknown id: 404 `not_found`, or 422 in a body. The tree rules need no extra check (ancestry never crosses
 groups; "root" means the caller's root). A person belongs to one group: email is unique per deployment, and an
-existing user who verifies an OTP with another group's invite is signed in to their own group, the invite
-staying unredeemed. **Accepted leaks**, which reveal only that *some* account or bill exists elsewhere: password
+existing user who verifies an OTP with another group's invite is signed in to their own group and does not
+join through the invite. **Accepted leaks**, which reveal only that *some* account or bill exists elsewhere: password
 signup with an address used in another group gets 409 `email_taken`; `bills.no` stays one global sequence, so a
 group's bill numbers skip those used by others (gaps were already allowed).
 
@@ -154,7 +159,15 @@ group's bill numbers skip those used by others (gaps were already allowed).
 everyone else). Required for cut, uncut and `can_invite` changes. Nobody manages themselves, an ancestor or a
 peer. Any member may read the tree; `email` is returned only to root.
 
-**Placement.** An invite carries `placement = child | peer`. On redemption the invitee's `parent_id` is the
+**Invites.** An invite can be redeemed any number of times while it is **active**: not expired (7 d from
+creation), not revoked, and its inviter active. Each redemption creates one user and records the invite on them
+(`users.invite_id`); the invite itself does not change, so two people may join with it at the same moment.
+Revoking (by the inviter) stops further joins and leaves those who already joined untouched; revoking twice, or
+an expired invite, is a harmless 204. There is no cap on joins per link ("No quotas", §1): the inviter sees
+everyone who joined with each link (A5) and anyone managing them can cut them. The token is shown once, at
+creation, and stored hashed, so a link cannot be copied again later: create a new one.
+
+**Placement.** An invite carries `placement = child | peer`. On each redemption the invitee's `parent_id` is the
 inviter (`child`) or the inviter's parent (`peer`); `invited_by` is always the inviter. A peer is therefore
 managed by the shared parent, not by whoever invited them. Root cannot create `peer` invites (422). Paths never
 change after creation. An invite is redeemable only while its inviter is active.
@@ -234,6 +247,19 @@ event's old start, so the weekly spacing is kept; capacity changes follow B4 per
 transaction; the response is this event. On an event without a series, `following` is the same as `this`.
 Past occurrences are never touched by `following` unless this event itself is past.
 
+**End time.** `events.ends_at` is optional (null = open-ended, as every event before v0.22). When set:
+`starts_at < ends_at ≤ starts_at + 24 h` (422 otherwise), checked on the event as it would be after the request.
+The form asks for a time of day only: an end at or before the start time means the next day (a game from 22:00
+to 00:30). It is stored and returned as a full UTC timestamp like `starts_at`. What is kept is the **duration**:
+- `updateEvent` that moves `starts_at` without sending `ends_at` moves the end by the same shift; sending
+  `ends_at: null` clears it.
+- With `scope=following`, `ends_at` in the patch applies to each affected event as this event's new duration
+  (its new end minus its new start), `null` clears it on each, and a `starts_at` shift moves each event's end too.
+- Copies made by `repeat_weeks` and `repeatEvent` take the tapped event's duration.
+`ends_at` changes nothing else: listing scopes, "recent" on home and the waitlist still go by `starts_at`.
+Wherever a start time is shown (home, event page, share text) an event with an end shows the range, e.g.
+`19:00–21:00`.
+
 **RSVP.** One row per (event, user); Join/Leave are the only actions. Leave sets `status = left` and
 `left_at`; the row is kept but not shown in the roster. Re-joining is a fresh join: `joined_at` resets
 (back of the waitlist queue), `guests = 0`, `left_at` cleared. Raising guests while `going` is rejected (409) if the extra units
@@ -305,17 +331,18 @@ an open bill.
 
 ```
 users(id uuid pk, display_name text, email citext unique, google_sub text unique null,
-      parent_id uuid fk null, invited_by uuid fk null, path ltree unique, can_invite bool default true,
+      parent_id uuid fk null, invited_by uuid fk null, invite_id uuid fk null, path ltree unique,
+      can_invite bool default true,
       revoked_at timestamptz null, bank_bin text null, bank_account_no text null,
       bank_account_name text null, pay_qr_key text unique null,
       password_hash text null, password_set_at null, email_verified_at null, created_at)
 password_resets(token_hash bytea pk, user_id fk, created_by fk, expires_at, consumed_at null, created_at)
 invites(id uuid pk, token_hash bytea unique, inviter_id fk, placement child|peer default child, expires_at,
-        redeemed_by fk null, redeemed_at null, revoked_at null, created_at)
+        revoked_at null, created_at)   -- who joined: users.invite_id
 sessions(token_hash bytea pk, user_id fk, created_at, expires_at, last_seen_at, impersonation_id fk null)
 impersonations(id bigserial pk, actor_id fk, target_id fk, started_at, expires_at, ended_at null)
 email_otps(id pk, email citext, code_hash bytea, expires_at, attempts int, consumed_at null, created_at)
-events(id uuid pk, host_id fk, title, activity, starts_at, location, capacity int null,
+events(id uuid pk, host_id fk, title, activity, starts_at, ends_at null, location, capacity int null,
        notes, series_id uuid null, cancelled_at null, created_at, updated_at)   -- index (series_id, starts_at)
 rsvps(event_id fk, user_id fk, guests int ≥0, status going|waitlist|left, joined_at,
       left_at null, pk(event_id,user_id))
@@ -385,5 +412,5 @@ preflight, which fails without CORS: the same defence holds.
 Netting, bank-webhook reconciliation, push/email notifications (besides OTP and the one-off bill reminder, C6), repeated or scheduled reminders, recurring series,
 multi-currency, i18n, guest accounts, invite quotas, groups visible in the app (names, switching, membership in
 more than one), Postgres row-level security for groups (isolation is enforced in the API and proven by a
-cross-group test per operation that takes an id). Deferred to a later iteration: event end time /
-duration, RSVP cutoff and the `late_leave` flag (B6).
+cross-group test per operation that takes an id). Deferred to a later iteration: RSVP cutoff and the
+`late_leave` flag (B6).

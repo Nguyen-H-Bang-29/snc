@@ -14,52 +14,46 @@ Rules
 
 ## Open
 
-### F13 · backend + frontend · one-off bill reminder by email, Nhắc removed (SPEC v0.20 C6, openapi 0.20.0) (2026-12-07)
-- **From** main (asked by the user) · **Owner** backend (send), frontend (checkbox, cleanup)
-- **Contract** SPEC v0.20 §1 Notifications, C1, C6, §4 *Bill reminder*, §6, §8; openapi `createBill` gains the
-  query parameter `remind` (boolean, default false); `BillLogEntry.payload` of `created` gains `reminded`.
-  `BillDraft` is unchanged. No migration.
+### F16 · backend + frontend · invite links are reusable (SPEC v0.23 A1, §4 Invites, openapi 0.23.0) (2026-12-07)
+- **From** main (asked by the user) · **Owner** backend (rule, migration), frontend (invite list, copy)
+- **Contract** SPEC v0.23 A1, §4 *Invites*, §5; openapi: `Invite.status` is `active | expired | revoked`
+  (`pending` and `redeemed` are gone); `Invite.redeemed_by` / `redeemed_at` are replaced by `joined`
+  (`[{user, joined_at}]`, oldest first); the problem code `invite_redeemed` and `revokeInvite`'s 409 are removed.
+  **Migration:** add `users.invite_id` (fk, null), backfill it from `invites.redeemed_by`, then drop
+  `invites.redeemed_by` and `redeemed_at`.
 - **Expected**
-  - **Backend:** `POST /bills?remind=true` queues one Vietnamese email per participant with amount > 0 other
-    than the creditor, sent after commit in the background; failures are logged with a masked address. A
-    deployment-wide cap (`SNC_REMINDER_DAILY_CAP`, default 50 per rolling 24 h), all or nothing per bill.
-    `created` payload carries `reminded` (0 without the flag or over the cap). Nothing on `replaceBill` or
-    `previewBill`.
-  - **Frontend:** regenerate `schema.d.ts`. The create-bill form ends with a checkbox **Gửi email nhắc**, off by
-    default, sent as `?remind=true`; not shown when editing. Remove the **Nhắc** button
-    (`src/routes/bills/[id]/+page.svelte:164`) and its share text (`src/lib/bills.ts:193`, spec and e2e). The
-    history line for `created` says how many were emailed when `payload.reminded > 0`.
-- **Frontend done** `4f5f536` (PR #13): types from openapi 0.20.0; the create form ends with **Gửi email nhắc**
-  (off by default, `?remind=true` when ticked, not on edit); the **Nhắc** button and `remindText` are gone; the
-  `created` history line says how many were emailed. The entry stays open for the backend half.
-- **Meanwhile** the backend ignores an unknown query parameter, so `?remind=true` is harmless before it lands.
+  - **Backend:** `invites.join` no longer marks the invite used; it sets `users.invite_id`. Redeemable = not
+    expired, not revoked, inviter active. `revokeInvite` is 204 in every state of an own invite. `listInvites`
+    returns `joined` (`joined_at` = the user's `created_at`). Drop `invite_redeemed` from `errors.py`. Tests: two
+    people join with one link (also concurrently), join after revoke and after expiry fail with `invite_invalid`,
+    revoke after joins keeps the members, the group-isolation matrix still passes.
+  - **Frontend:** regenerate `schema.d.ts`. `InviteList`: status copy for `active`, a link shows everyone who
+    joined (not one name), and **revoke** stays available on an active link that already has joins.
+    `InviteCreator` / share copy: say the link works for several people for 7 days. Remove the
+    `invite_redeemed` message from `messages.ts`. e2e: a link with two joins; revoke it.
+- **Meanwhile** production invites stay single-use until both halves deploy. The halves are not compatible with
+  each other's old version (`status` values and `joined` change), so merge and deploy them together.
 
-### F12 · frontend · event form date/time inputs still break on iOS (iPhone 17, Safari and Brave) (2026-12-07)
-- **From** main (reported by Bang on his phone, after the v5 deploy of `d96b560`) · **Owner** frontend
-- **Evidence**
-  - Production serves the PR #10 fix: `EventForm` CSS has `.pair { grid-template-columns: minmax(0,1fr) minmax(0,1fr) }`
-    and `min-width: 0` on `input[type=date|time]`. Bang still sees the problem on an iPhone 17 in Safari and in
-    Brave (both WebKit on iOS), so it is not a stale build.
-  - Chromium is fine: `/events/new` rendered from `main` at 360 and 320 px (mobile emulation) has no horizontal
-    scroll; date and time are 158 px each in a 328 px row at 360.
-  - Likely cause (not reproduced: no iOS WebKit here, and Playwright's Linux WebKit does not draw iOS date
-    controls): `frontend/src/lib/components/EventForm.svelte` styles the two inputs without
-    `appearance: none`. iOS draws native date/time inputs as inline-flex controls sized by their inner
-    `::-webkit-date-and-time-value`, which ignores `width: 100%` / `min-width: 0` and centres the value.
-- **Expected** At 360 px on iOS Safari the Ngày / Giờ pair fits its row like the other fields (CLAUDE.md: mobile-first
-  at 360 px). Try on the two inputs: `-webkit-appearance: none; appearance: none; display: block;
-  max-width: 100%; box-sizing: border-box`, plus `::-webkit-date-and-time-value { text-align: start }`. Keep
-  the 16 px font (no focus zoom) and the 52 px min-height (an empty iOS date input collapses otherwise).
-  Check on a real iPhone before closing: the e2e suite runs Chromium only, so it can't catch this.
-- **Symptom** (Bang's screenshot, iPhone 17 Safari, vi locale, `/events/new`): the two grid columns are right
-  (the Ngày and Giờ labels sit at 4 % and 52 % of the width), but each input is wider than its column. The date
-  input ("ngày 7 thg 12, 2026") runs across the gap and touches the time input; the time input ("19:00") runs
-  off the right edge of the screen, its right border not visible. Both values are centred. Every other field
-  ends at the normal right margin, so only `input[type=date|time]` ignore `width: 100%`.
-- **Fix attempt** `de04e61` (PR #13): the proposed CSS on the two inputs (`appearance: none`, `display: block`,
-  `max-width: 100%`, start-aligned value); font and min-height kept. Chromium at 360 px unchanged (158 px each,
-  pickers intact). Not checked on iOS: stays open until Bang confirms on his iPhone after the deploy.
-- **Meanwhile** The form works; only its layout is off on iOS.
+### F15 · backend + frontend · optional event end time (SPEC v0.22 §4 End time, openapi 0.22.0) (2026-12-07)
+- **From** main (asked by the user) · **Owner** backend (column, rules, ics), frontend (form, display)
+- **Contract** SPEC v0.22 B1, B7, B8, §4 *End time*, §5, §8; openapi: `EventFields.ends_at` (Timestamp or null),
+  `EventSummary.ends_at` (required, nullable), `updateEvent` and `getEventIcs` descriptions. **Migration:**
+  `events.ends_at timestamptz null`, no backfill.
+- **Expected**
+  - **Backend:** the column with a CHECK (`ends_at > starts_at AND ends_at <= starts_at + interval '24 hours'`);
+    422 on the resulting event otherwise. `updateEvent`: `starts_at` moved without `ends_at` shifts the end too;
+    `ends_at: null` clears (use `model_fields_set`); `scope=following` applies the tapped event's new duration to
+    each affected event. `repeat_weeks` and `repeatEvent` copy the duration. `ics.py` emits DTEND when set.
+    Tests: the bounds, shift on start-only patch, clear, `following` over a series with mixed durations, copies,
+    DTEND present and absent.
+  - **Frontend:** regenerate `schema.d.ts`. `EventForm` gets an optional end **time of day** (label e.g.
+    **Kết thúc**, empty by default); an end at or before the start time means the next day; send `ends_at` as a
+    full timestamp, `null` when cleared on edit. Show the range (`19:00–21:00`) on `EventCard`, the event page
+    and in the share text (`eventShare.ts`). The form must still fit one phone screen at 360 px (B1), and three
+    native date/time inputs in one row will not (F12): keep the date on its own row or pair start with end.
+    Check the new input on an iPhone, as for F12.
+- **Meanwhile** nothing shows an end time; `ends_at` is absent from responses until the backend lands, so read it
+  as optional (`event.ends_at ?? null`) if the frontend merges first.
 
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
@@ -85,6 +79,57 @@ Rules
     bootstrap token itself is revoked in the Cloudflare dashboard (no remaining token can list tokens).
 
 ## Resolved
+
+### F13 · backend + frontend · one-off bill reminder by email, Nhắc removed (SPEC v0.20 C6, openapi 0.20.0) (2026-12-07)
+- **Resolved** backend `539234c` (PR #12): `POST /bills?remind=true` mails each debtor once after commit, capped by
+  `SNC_REMINDER_DAILY_CAP`; `created` carries `reminded`. Frontend `4f5f536` (PR #13): the **Gửi email nhắc** checkbox,
+  **Nhắc** removed. Both merged and deployed (Fly v6) 2026-12-07.
+- **From** main (asked by the user) · **Owner** backend (send), frontend (checkbox, cleanup)
+- **Contract** SPEC v0.20 §1 Notifications, C1, C6, §4 *Bill reminder*, §6, §8; openapi `createBill` gains the
+  query parameter `remind` (boolean, default false); `BillLogEntry.payload` of `created` gains `reminded`.
+  `BillDraft` is unchanged. No migration.
+- **Expected**
+  - **Backend:** `POST /bills?remind=true` queues one Vietnamese email per participant with amount > 0 other
+    than the creditor, sent after commit in the background; failures are logged with a masked address. A
+    deployment-wide cap (`SNC_REMINDER_DAILY_CAP`, default 50 per rolling 24 h), all or nothing per bill.
+    `created` payload carries `reminded` (0 without the flag or over the cap). Nothing on `replaceBill` or
+    `previewBill`.
+  - **Frontend:** regenerate `schema.d.ts`. The create-bill form ends with a checkbox **Gửi email nhắc**, off by
+    default, sent as `?remind=true`; not shown when editing. Remove the **Nhắc** button
+    (`src/routes/bills/[id]/+page.svelte:164`) and its share text (`src/lib/bills.ts:193`, spec and e2e). The
+    history line for `created` says how many were emailed when `payload.reminded > 0`.
+- **Frontend done** `4f5f536` (PR #13): types from openapi 0.20.0; the create form ends with **Gửi email nhắc**
+  (off by default, `?remind=true` when ticked, not on edit); the **Nhắc** button and `remindText` are gone; the
+  `created` history line says how many were emailed. The entry stays open for the backend half.
+- **Meanwhile** the backend ignores an unknown query parameter, so `?remind=true` is harmless before it lands.
+
+### F12 · frontend · event form date/time inputs still break on iOS (iPhone 17, Safari and Brave) (2026-12-07)
+- **Resolved** frontend `de04e61` (PR #13), deployed in Fly v6; closed by Bang 2026-12-07.
+- **From** main (reported by Bang on his phone, after the v5 deploy of `d96b560`) · **Owner** frontend
+- **Evidence**
+  - Production serves the PR #10 fix: `EventForm` CSS has `.pair { grid-template-columns: minmax(0,1fr) minmax(0,1fr) }`
+    and `min-width: 0` on `input[type=date|time]`. Bang still sees the problem on an iPhone 17 in Safari and in
+    Brave (both WebKit on iOS), so it is not a stale build.
+  - Chromium is fine: `/events/new` rendered from `main` at 360 and 320 px (mobile emulation) has no horizontal
+    scroll; date and time are 158 px each in a 328 px row at 360.
+  - Likely cause (not reproduced: no iOS WebKit here, and Playwright's Linux WebKit does not draw iOS date
+    controls): `frontend/src/lib/components/EventForm.svelte` styles the two inputs without
+    `appearance: none`. iOS draws native date/time inputs as inline-flex controls sized by their inner
+    `::-webkit-date-and-time-value`, which ignores `width: 100%` / `min-width: 0` and centres the value.
+- **Expected** At 360 px on iOS Safari the Ngày / Giờ pair fits its row like the other fields (CLAUDE.md: mobile-first
+  at 360 px). Try on the two inputs: `-webkit-appearance: none; appearance: none; display: block;
+  max-width: 100%; box-sizing: border-box`, plus `::-webkit-date-and-time-value { text-align: start }`. Keep
+  the 16 px font (no focus zoom) and the 52 px min-height (an empty iOS date input collapses otherwise).
+  Check on a real iPhone before closing: the e2e suite runs Chromium only, so it can't catch this.
+- **Symptom** (Bang's screenshot, iPhone 17 Safari, vi locale, `/events/new`): the two grid columns are right
+  (the Ngày and Giờ labels sit at 4 % and 52 % of the width), but each input is wider than its column. The date
+  input ("ngày 7 thg 12, 2026") runs across the gap and touches the time input; the time input ("19:00") runs
+  off the right edge of the screen, its right border not visible. Both values are centred. Every other field
+  ends at the normal right margin, so only `input[type=date|time]` ignore `width: 100%`.
+- **Fix attempt** `de04e61` (PR #13): the proposed CSS on the two inputs (`appearance: none`, `display: block`,
+  `max-width: 100%`, start-aligned value); font and min-height kept. Chromium at 360 px unchanged (158 px each,
+  pickers intact). Not checked on iOS: stays open until Bang confirms on his iPhone after the deploy.
+- **Meanwhile** The form works; only its layout is off on iOS.
 
 ### F14 · frontend · any going attendee can create a bill from an event (SPEC v0.21 B10, openapi 0.21.0) (2026-12-07)
 - **Resolved** frontend `3b46f0e` (PR #14): **Tạo hoá đơn** shows for the host or a caller whose own RSVP is `going`;
