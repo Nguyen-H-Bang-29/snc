@@ -29,6 +29,9 @@ Rules
     default, sent as `?remind=true`; not shown when editing. Remove the **Nhắc** button
     (`src/routes/bills/[id]/+page.svelte:164`) and its share text (`src/lib/bills.ts:193`, spec and e2e). The
     history line for `created` says how many were emailed when `payload.reminded > 0`.
+- **Frontend done** `4f5f536` (PR #13): types from openapi 0.20.0; the create form ends with **Gửi email nhắc**
+  (off by default, `?remind=true` when ticked, not on edit); the **Nhắc** button and `remindText` are gone; the
+  `created` history line says how many were emailed. The entry stays open for the backend half.
 - **Meanwhile** the backend ignores an unknown query parameter, so `?remind=true` is harmless before it lands.
 
 ### F12 · frontend · event form date/time inputs still break on iOS (iPhone 17, Safari and Brave) (2026-12-07)
@@ -53,6 +56,9 @@ Rules
   input ("ngày 7 thg 12, 2026") runs across the gap and touches the time input; the time input ("19:00") runs
   off the right edge of the screen, its right border not visible. Both values are centred. Every other field
   ends at the normal right margin, so only `input[type=date|time]` ignore `width: 100%`.
+- **Fix attempt** `de04e61` (PR #13): the proposed CSS on the two inputs (`appearance: none`, `display: block`,
+  `max-width: 100%`, start-aligned value); font and min-height kept. Chromium at 360 px unchanged (158 px each,
+  pickers intact). Not checked on iOS: stays open until Bang confirms on his iPhone after the deploy.
 - **Meanwhile** The form works; only its layout is off on iOS.
 
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
