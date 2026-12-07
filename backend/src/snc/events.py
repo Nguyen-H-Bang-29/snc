@@ -437,7 +437,8 @@ async def list_page(
     db: AsyncSession, caller: Caller, scope: Scope, cursor: str | None, limit: int
 ) -> tuple[list[SummaryRow], str | None]:
     """listEvents: upcoming ascending from local midnight today, past descending; keyset paging on
-    (starts_at, id) so concurrent inserts never shift a page."""
+    (starts_at, id) so concurrent inserts never shift a page. Cancelled events are in neither
+    scope (SPEC v0.19 B9); filtering in SQL keeps pages full."""
     boundary = start_of_local_today(datetime.now(UTC))
     going = func.coalesce(func.sum(case((Rsvp.status == "going", 1 + Rsvp.guests), else_=0)), 0)
     waiting = func.count(case((Rsvp.status == "waitlist", 1)))
@@ -456,7 +457,7 @@ async def list_page(
         )
         .join(User, User.id == Event.host_id)
         .outerjoin(counts, counts.c.event_id == Event.id)
-        .where(isolation.events_in(caller))
+        .where(isolation.events_in(caller), Event.cancelled_at.is_(None))
     )
     if scope == "upcoming":
         stmt = stmt.where(Event.starts_at >= boundary).order_by(Event.starts_at, Event.id)

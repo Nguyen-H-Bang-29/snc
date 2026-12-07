@@ -333,8 +333,37 @@ async def test_cancel_is_idempotent_and_freezes_rsvps(c: Api, people: People) ->
     edit = await (await c.as_(people.host)).patch(f"/api/events/{ev['id']}", json={"title": "x"})
     assert (join.status_code, join.json()["code"]) == (409, "event_cancelled")
     assert (edit.status_code, edit.json()["code"]) == (409, "event_cancelled")
-    listed = (await (await c.as_(people.a)).get("/api/events")).json()["items"]
-    assert listed[0]["cancelled_at"] is not None
+    got = await (await c.as_(people.a)).get(f"/api/events/{ev['id']}")
+    assert (got.status_code, got.json()["cancelled_at"]) == (200, first.json()["cancelled_at"])
+
+
+@pytest.mark.parametrize(("scope", "first_in_days"), [("upcoming", 2), ("past", -30)])
+async def test_cancelled_events_leave_the_list_but_still_load_by_id(
+    c: Api, people: People, db: AsyncSession, scope: str, first_in_days: int
+) -> None:
+    """SPEC v0.19 B9: weeks 1 (`this`) and 3-4 (`following`) are cancelled; pages stay full."""
+    start = datetime.now(UTC).replace(microsecond=0) + timedelta(days=first_in_days)
+    first = await c.create(people.host, starts_at=start.isoformat(), repeat_weeks=4)
+    w0, w1, w2, w3, w4 = await _series(db, first["series_id"])
+    host = await c.as_(people.host)
+    await host.post(f"/api/events/{w1.id}/cancel", json={})
+    await host.post(f"/api/events/{w3.id}/cancel?scope=following", json={})
+    client = await c.as_(people.a)
+
+    p1 = (await client.get("/api/events", params={"scope": scope, "limit": 1})).json()
+    p2 = (
+        await client.get(
+            "/api/events", params={"scope": scope, "limit": 1, "cursor": p1["next_cursor"]}
+        )
+    ).json()
+    cancelled = [(await client.get(f"/api/events/{e.id}")).json() for e in (w1, w3, w4)]
+
+    kept = [str(w0.id), str(w2.id)]
+    listed = [e["id"] for e in p1["items"] + p2["items"]]
+    assert listed == (kept if scope == "upcoming" else kept[::-1])
+    assert p2["next_cursor"] is None
+    assert [e["id"] for e in cancelled] == [str(w1.id), str(w3.id), str(w4.id)]
+    assert all(e["cancelled_at"] is not None for e in cancelled)
 
 
 async def test_repeat_copies_plus_a_week_with_caller_as_host(c: Api, people: People) -> None:
