@@ -25,7 +25,7 @@
 	</section>
 
 	<section class="card" aria-labelledby="list-heading">
-		<h2 id="list-heading">Đã mời</h2>
+		<h2 id="list-heading">Link đã tạo</h2>
 		{#if data.invites.ok}
 			<InviteList invites={data.invites.data} onchanged={invalidateAll} />
 		{:else}
