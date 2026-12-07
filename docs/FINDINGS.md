@@ -26,7 +26,10 @@ Rules
     event; the client-side filter in `src/lib/events.ts:36` becomes redundant but harmless. The event page keeps
     its **Đã huỷ** state (`RsvpPanel.svelte:53`, `eventShare.ts:22`). Also make the home view drop a cancelled
     event right after the host cancels it (no stale card on going back).
-- **Meanwhile** production still lists cancelled events on home, marked.
+- **Frontend done** `0fa8e36` (PR #10): types from openapi 0.19.0; the home load drops cancelled events from
+  both scopes, so home is right against the current backend too; `EventCard` loses its cancelled state; e2e
+  covers cancel, back, card gone. The entry stays open for the backend filter.
+- **Meanwhile** production still lists cancelled events on home, marked, until PR #10 deploys.
 
 ### F8 · main (deploy) · media bucket for static QR images (SPEC v0.16 §4 Media storage, §7) (2026-12-06)
 - **From** backend · **Owner** main (deploy)
