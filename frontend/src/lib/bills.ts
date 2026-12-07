@@ -1,5 +1,5 @@
 import type { Schemas } from '#lib/api/client.js';
-import { formatDateTime, formatVnd } from '#lib/format.js';
+import { formatDateTime } from '#lib/format.js';
 
 type UserRef = Schemas['UserRef'];
 type Bill = Schemas['Bill'];
@@ -190,23 +190,17 @@ export function stateLabel(state: Schemas['BillState']): string {
 	return state === 'open' ? 'Chưa xong' : state === 'settled' ? 'Đã xong' : 'Đã huỷ';
 }
 
-/** C6 "Nhắc": text for the group chat, unpaid debtors and their amounts. */
-export function remindText(bill: Bill, url: string): string {
-	const unpaid = bill.shares.filter((s) => !s.is_creditor && s.status === 'unpaid');
-	const lines = unpaid.map((s) => `- ${s.debtor.display_name}: ${formatVnd(s.amount_vnd)}`);
-	return [
-		`Nhắc trả tiền "${bill.title}" (HĐ #${bill.no}):`,
-		...lines,
-		`Quét mã để trả: ${url}`
-	].join('\n');
-}
-
 /** C4 history line, e.g. "Minh đã trả" / "An đánh dấu Minh đã trả". */
 export function logText(e: Schemas['BillLogEntry']): string {
 	const who = e.actor.display_name;
 	switch (e.kind) {
-		case 'created':
-			return `${who} tạo hoá đơn`;
+		case 'created': {
+			// C6: payload.reminded = reminder emails queued (absent before openapi 0.20).
+			const reminded = e.payload.reminded;
+			return typeof reminded === 'number' && reminded > 0
+				? `${who} tạo hoá đơn, đã gửi email nhắc cho ${String(reminded)} người`
+				: `${who} tạo hoá đơn`;
+		}
 		case 'edited':
 			return `${who} sửa hoá đơn`;
 		case 'voided': {

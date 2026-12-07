@@ -25,8 +25,11 @@
 	);
 	const here = $derived(page.url.pathname + page.url.search);
 
-	async function create(draft: Schemas['BillDraft']): Promise<void> {
-		const bill = await unwrap(api.POST('/bills', { body: draft }));
+	/** C6: `?remind=true` only when ticked; the server's default is false. */
+	async function create(draft: Schemas['BillDraft'], remind: boolean): Promise<void> {
+		const bill = await unwrap(
+			api.POST('/bills', { params: { query: remind ? { remind: true } : {} }, body: draft })
+		);
 		await goto(`/bills/${bill.id}`, { replaceState: true });
 	}
 </script>
@@ -54,7 +57,13 @@
 			</p>
 		{/if}
 		{#key initial}
-			<BillForm {initial} creditorId={data.me.id} submitLabel="Tạo hoá đơn" onsubmit={create} />
+			<BillForm
+				{initial}
+				creditorId={data.me.id}
+				submitLabel="Tạo hoá đơn"
+				withRemind
+				onsubmit={create}
+			/>
 		{/key}
 	{/if}
 </main>

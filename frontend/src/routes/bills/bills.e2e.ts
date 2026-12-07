@@ -83,7 +83,7 @@ async function fakeBills(
 		};
 	}
 	const bills = new Map<string, Json & { shares: Share[]; log: Json[] }>();
-	const sent: { method: string; path: string; body: unknown; type: string }[] = [];
+	const sent: { method: string; path: string; search: string; body: unknown; type: string }[] = [];
 	let seq = 0;
 	/** qrNotFound: the next uploads have no readable QR (SPEC v0.17). */
 	const flags = { qrNotFound: false, expired: false };
@@ -152,7 +152,7 @@ async function fakeBills(
 			const type = (req.headers()['content-type'] ?? '').split(';')[0];
 			const body =
 				type === 'application/json' && req.postData() ? (req.postDataJSON() as Json) : null;
-			sent.push({ method: req.method(), path, body, type });
+			sent.push({ method: req.method(), path, search: new URL(req.url()).search, body, type });
 			if (req.method() === 'PUT' && path === '/api/me/pay-qr') {
 				if (flags.qrNotFound) return route.fulfill(problem(422, 'qr_not_found'));
 				if (!['image/png', 'image/jpeg'].includes(type))
@@ -202,7 +202,12 @@ async function fakeBills(
 						return route.fulfill(problem(409, 'creditor_no_payment'));
 					const id = `b${bills.size + 1}`;
 					const bill = build(body as Json, id, bills.size + 1);
-					bill.log.push(logEntry('created', null, { draft: body }));
+					// SPEC v0.20 C6: remind=true emails every debtor with a share; the log says how many.
+					const remind = new URL(req.url()).searchParams.get('remind') === 'true';
+					const reminded = remind
+						? bill.shares.filter((s) => !s.is_creditor && s.amount_vnd > 0).length
+						: 0;
+					bill.log.push(logEntry('created', null, { draft: body, reminded }));
 					bills.set(id, bill);
 					return route.fulfill({ status: 201, json: view(bill) });
 				}
@@ -330,12 +335,7 @@ test('QR image upload: pre-checks the file, sends raw bytes with its type (G2)',
 	expect(api.sent.find((c) => c.path === '/api/me/pay-qr')?.type).toBe('image/png');
 });
 
-test('creditor: equal split with live preview, mark paid, remind, void (C1, C3, C6, C7)', async ({
-	page,
-	context
-}) => {
-	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-	await page.addInitScript(() => Object.defineProperty(navigator, 'share', { value: undefined }));
+test('creditor: equal split with live preview, mark paid, void (C1, C3, C7)', async ({ page }) => {
 	const api = await fakeBills(page);
 	await page.goto('/bills/new');
 	await fillEqualBill(page, '100.000');
@@ -362,10 +362,12 @@ test('creditor: equal split with live preview, mark paid, remind, void (C1, C3, 
 		]
 	});
 
-	await page.getByRole('button', { name: 'Nhắc 2 người chưa trả' }).click();
-	const text = await page.evaluate(() => navigator.clipboard.readText());
-	expect(text).toContain('- Minh: 33.000');
-	expect(text).toMatch(/\/bills\/b1$/);
+	// C6 (v0.20): no reminder button; the box was left unticked, so no remind flag and a plain history line.
+	expect(api.sent.find((c) => c.method === 'POST' && c.path === '/api/bills')?.search).toBe('');
+	await expect(page.getByRole('button', { name: /Nhắc/ })).toHaveCount(0);
+	await expect(page.getByRole('listitem').filter({ hasText: 'An tạo hoá đơn' })).not.toContainText(
+		'email'
+	);
 
 	await page.getByRole('button', { name: 'Minh đã trả' }).click();
 	await expect(page.getByRole('heading', { name: 'Đã trả 1/2' })).toBeVisible();
@@ -377,6 +379,27 @@ test('creditor: equal split with live preview, mark paid, remind, void (C1, C3, 
 	await page.getByRole('button', { name: 'Huỷ hoá đơn', exact: true }).click();
 	await expect(page.locator('.banner')).toHaveText('Đã huỷ');
 	await expect(page.getByText('An huỷ hoá đơn: nhập sai')).toBeVisible();
+});
+
+test('"Gửi email nhắc" is off by default; ticked, the bill is created with remind=true (C6)', async ({
+	page
+}) => {
+	const api = await fakeBills(page);
+	await page.goto('/bills/new');
+	await fillEqualBill(page, '100.000');
+	const remind = page.getByRole('checkbox', { name: 'Gửi email nhắc' });
+	await expect(remind).not.toBeChecked();
+	await remind.check();
+	await page.getByRole('button', { name: 'Tạo hoá đơn' }).click();
+	await expect(page).toHaveURL(/\/bills\/b1$/);
+	expect(api.sent.find((c) => c.method === 'POST' && c.path === '/api/bills')?.search).toBe(
+		'?remind=true'
+	);
+	await expect(page.getByText('An tạo hoá đơn, đã gửi email nhắc cho 2 người')).toBeVisible();
+	// Not offered on edit: nothing is sent then.
+	await page.getByRole('link', { name: 'Sửa hoá đơn' }).click();
+	await expect(page.getByLabel('Tên', { exact: true })).toHaveValue('Tiền sân T7');
+	await expect(page.getByRole('checkbox', { name: 'Gửi email nhắc' })).toHaveCount(0);
 });
 
 test('exact split: no total to type, it is the sum of the amounts', async ({ page }) => {

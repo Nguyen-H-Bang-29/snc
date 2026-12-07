@@ -9,7 +9,6 @@ import {
 	logText,
 	missingPeople,
 	parseVnd,
-	remindText,
 	toDraft,
 	typedVnd,
 	type BillFormState
@@ -197,20 +196,11 @@ describe('texts', () => {
 			'An huỷ hoá đơn: nhập sai'
 		);
 	});
-	it('remind lists only unpaid debtors', () => {
-		const s = (d: Schemas['UserRef'], status: string, is_creditor = false) => ({
-			debtor: d,
-			amount_vnd: 100000,
-			status,
-			is_creditor
-		});
-		const bill = {
-			no: 7,
-			title: 'Sân',
-			shares: [s(me, 'paid', true), s(users[1], 'unpaid'), s(users[2], 'paid')]
-		};
-		expect(remindText(bill as unknown as Schemas['Bill'], 'https://x/bills/b1')).toBe(
-			'Nhắc trả tiền "Sân" (HĐ #7):\n- Minh: 100.000\xa0₫\nQuét mã để trả: https://x/bills/b1'
+	it('the created line says how many were emailed, when any (C6)', () => {
+		expect(logText(entry('created', me, null, { draft: {}, reminded: 2 }))).toBe(
+			'An tạo hoá đơn, đã gửi email nhắc cho 2 người'
 		);
+		expect(logText(entry('created', me, null, { draft: {}, reminded: 0 }))).toBe('An tạo hoá đơn');
+		expect(logText(entry('created', me, null, { draft: {} }))).toBe('An tạo hoá đơn'); // before v0.20
 	});
 });
