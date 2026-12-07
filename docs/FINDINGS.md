@@ -10,7 +10,8 @@ Rules
   (file:line, request/response, command), the expected behaviour with its SPEC/openapi reference,
   and how the finder is coping in the meantime.
 - Owner resolves by moving the entry to **Resolved** with the fixing commit sha. If the finding is
-  really a spec gap, resolve it with the spec change instead (SPEC changes happen on `main`).
+  really a spec gap, resolve it with the spec change instead (made from the main checkout: on `main`, or on the
+  feature branch when the change needs more than one worktree, see CLAUDE.md *Feature branches*).
 
 ## Open
 
