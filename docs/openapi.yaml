@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.21.0
+  version: 0.23.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -32,7 +32,7 @@ security:
 tags:
   - { name: auth, description: "Email OTP, password and Google OIDC sign-in, password reset links, sessions." }
   - { name: me, description: "Own profile and receiving bank account." }
-  - { name: invites, description: "Single-use invite links." }
+  - { name: invites, description: "Invite links, reusable until they expire or are revoked (SPEC §4 Invites)." }
   - { name: tree, description: "Invite tree: any member reads it; members manage their strict subtree (SPEC §4)." }
   - { name: users, description: "Member directory." }
   - { name: events, description: "Gatherings and RSVPs." }
@@ -49,7 +49,7 @@ paths:
       description: |
         Always 204 if the request is well-formed and not rate-limited, so the response does not reveal
         whether the email exists. A code is sent only if the email belongs to an active user or
-        invite_token is a valid, unredeemed invite. The mail is sent after the response (SPEC §4
+        invite_token is an active invite. The mail is sent after the response (SPEC §4
         Delivery), so 204 does not mean it was delivered.
       security: []
       requestBody:
@@ -77,7 +77,7 @@ paths:
       summary: Exchange a login code for a session
       description: |
         On success sets the session cookie. If the email has no account and invite_token is valid,
-        creates the user under the inviter, redeems the invite, and returns is_new = true; the client
+        creates the user under the inviter (the invite stays usable by others) and returns is_new = true; the client
         then shows the confirm-display-name step (PATCH /me).
       security: []
       requestBody:
@@ -215,7 +215,7 @@ paths:
       operationId: passwordSignup
       summary: Create an account from an invite with email + password (no email round-trip)
       description: |
-        Creates the user under the inviter per placement, redeems the invite, sets the session cookie and
+        Creates the user under the inviter per placement (the invite stays usable by others), sets the session cookie and
         returns is_new = true. The email stays unverified until the first OTP or Google login with it.
       security: []
       requestBody:
@@ -237,7 +237,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '409':
-          description: 'Email already has an account (code: email_taken) or invite already used (code: invite_redeemed).'
+          description: 'Email already has an account (code: email_taken).'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -422,7 +422,7 @@ paths:
     get:
       tags: [invites]
       operationId: listInvites
-      summary: My invites, newest first (redeemed ones show whom I invited)
+      summary: My invites, newest first, each with everyone who joined through it
       responses:
         '200':
           description: Own invites.
@@ -437,7 +437,7 @@ paths:
     post:
       tags: [invites]
       operationId: createInvite
-      summary: Create a single-use invite link (expires in 7 days)
+      summary: Create an invite link, reusable until it expires (7 days) or is revoked
       description: 'placement = peer puts the invitee under the caller''s parent; root gets 422 for peer.'
       requestBody:
         required: true
@@ -460,14 +460,13 @@ paths:
     delete:
       tags: [invites]
       operationId: revokeInvite
-      summary: Revoke a pending invite
+      summary: Revoke an invite (no further joins; members who joined with it are unaffected). Idempotent.
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
-        '204': { description: Revoked. }
+        '204': { description: Revoked, or already revoked or expired. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /invites/lookup/{token}:
@@ -475,7 +474,7 @@ paths:
       tags: [invites]
       operationId: lookupInvite
       summary: Public check of an invite link before sign-in
-      description: Unknown, expired, revoked and redeemed invites all return 404 invite_invalid.
+      description: Unknown, expired and revoked invites, and those whose inviter was cut, all return 404 invite_invalid.
       security: []
       parameters:
         - name: token
@@ -702,6 +701,8 @@ paths:
         Raising or clearing capacity triggers waitlist promotion. Lowering it below the current going
         units does not demote anyone; it only blocks new joins until there is room. With
         scope=following, starts_at applies as a shift to every affected event; the response is this event.
+        ends_at (SPEC §4 End time): omitted while starts_at moves = the end moves by the same shift; null
+        clears it; with scope=following it applies to each affected event as this event's new duration.
       parameters:
         - name: scope
           in: query
@@ -785,7 +786,7 @@ paths:
     get:
       tags: [events]
       operationId: getEventIcs
-      summary: RFC 5545 calendar file for one event (DTSTART only, no DTEND)
+      summary: RFC 5545 calendar file for one event (DTSTART; DTEND when the event has ends_at)
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -1145,7 +1146,7 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     Conflict:
       description: |
-        State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
+        State conflict. code: cannot_cut_root | event_cancelled | guests_exceed_capacity |
         bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use |
         email_taken | not_impersonating.
       content:
@@ -1235,7 +1236,6 @@ components:
         - rate_limited
         - otp_invalid
         - invite_invalid
-        - invite_redeemed
         - cannot_invite
         - cannot_cut_root
         - event_cancelled
@@ -1473,21 +1473,25 @@ components:
         expires_at: { $ref: '#/components/schemas/Timestamp' }
     Invite:
       type: object
-      required: [id, status, placement, created_at, expires_at, redeemed_by, redeemed_at]
+      required: [id, status, placement, created_at, expires_at, joined]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
-        status: { type: string, enum: [pending, redeemed, expired, revoked] }
+        status:
+          type: string
+          enum: [active, expired, revoked]
+          description: active = people can still join with it, however many already have.
         placement: { $ref: '#/components/schemas/InvitePlacement' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         expires_at: { $ref: '#/components/schemas/Timestamp' }
-        redeemed_by:
-          oneOf:
-            - $ref: '#/components/schemas/UserRef'
-            - type: 'null'
-        redeemed_at:
-          oneOf:
-            - $ref: '#/components/schemas/Timestamp'
-            - type: 'null'
+        joined:
+          description: Everyone who joined through this invite, oldest first (SPEC §4 Invites).
+          type: array
+          items:
+            type: object
+            required: [user, joined_at]
+            properties:
+              user: { $ref: '#/components/schemas/UserRef' }
+              joined_at: { $ref: '#/components/schemas/Timestamp' }
     InviteCreated:
       type: object
       required: [invite, token, url]
@@ -1503,6 +1507,13 @@ components:
         title: { type: string, minLength: 1, maxLength: 100 }
         activity: { type: string, minLength: 1, maxLength: 50, default: Cầu lông }
         starts_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at:
+          description: |
+            Optional end (SPEC §4 End time); null or omitted on create = open-ended. 422 unless
+            starts_at < ends_at <= starts_at + 24 h on the resulting event.
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         location: { type: string, minLength: 1, maxLength: 200 }
         capacity:
           description: Max going units (members + guests); null = unlimited.
@@ -1521,8 +1532,8 @@ components:
               enum: [0, 4, 8, 12]
               default: 0
               description: |
-                Also create this many weekly copies (+7 days each, same local wall-clock time, empty
-                rosters), atomically, all in one new series (SPEC §4 Series). The response and Location
+                Also create this many weekly copies (+7 days each, same local wall-clock time and
+                duration, empty rosters), atomically, all in one new series (SPEC §4 Series). The response and Location
                 are the first event.
     RepeatRequest:
       type: object
@@ -1558,7 +1569,7 @@ components:
         guests: { type: integer, minimum: 0, maximum: 20 }
     EventSummary:
       type: object
-      required: [id, host, title, activity, starts_at, location, capacity, going_units,
+      required: [id, host, title, activity, starts_at, ends_at, location, capacity, going_units,
                  waitlist_count, cancelled_at, my_rsvp, series_id]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
@@ -1566,6 +1577,11 @@ components:
         title: { type: string }
         activity: { type: string }
         starts_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at:
+          description: 'End of the event, or null when it has none (SPEC §4 End time).'
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         location: { type: string }
         capacity:
           oneOf:

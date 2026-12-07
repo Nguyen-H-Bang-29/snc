@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Schemas } from './api/client';
 import {
+	createFields,
 	draftFromEvent,
 	draftToFields,
 	draftValid,
+	endToIso,
+	endsNextDay,
 	eventPatch,
 	localToIso,
 	parseCapacity
@@ -15,6 +18,7 @@ const event: Schemas['Event'] = {
 	title: 'Cầu lông tối T7',
 	activity: 'Cầu lông',
 	starts_at: '2026-12-12T12:00:00Z', // 19:00 local
+	ends_at: null,
 	location: 'Sân Tao Đàn',
 	capacity: 12,
 	series_id: null,
@@ -69,6 +73,65 @@ describe('eventPatch', () => {
 			location: 'Sân Phú Thọ',
 			capacity: null,
 			starts_at: '2026-12-12T19:30:00+07:00'
+		});
+	});
+});
+
+describe('end time (SPEC v0.22 §4 End time)', () => {
+	const withEnd = { ...event, ends_at: '2026-12-12T14:00:00Z' }; // 19:00–21:00 local
+
+	it('an end after the start time is the same day; at or before it, the next day', () => {
+		expect(endToIso('2026-12-12', '19:00', '21:00')).toBe('2026-12-12T21:00:00+07:00');
+		expect(endToIso('2026-12-12', '22:00', '00:30')).toBe('2026-12-13T00:30:00+07:00');
+		expect(endToIso('2026-12-31', '19:00', '19:00')).toBe('2027-01-01T19:00:00+07:00'); // 24 h
+		expect(endsNextDay('22:00', '00:30')).toBe(true);
+		expect(endsNextDay('19:00', '21:00')).toBe(false);
+		expect(endsNextDay('19:00', '')).toBe(false);
+	});
+
+	it('reads the end as a local time of day, blank when there is none or the field is absent', () => {
+		expect(draftFromEvent(withEnd).endTime).toBe('21:00');
+		expect(draftFromEvent(event).endTime).toBe('');
+		const older: Partial<Schemas['Event']> = { ...event }; // a server before 0.22
+		delete older.ends_at;
+		expect(draftFromEvent(older as Schemas['Event']).endTime).toBe('');
+	});
+
+	it('create: ends_at only when set', () => {
+		const d = draftFromEvent(event);
+		expect(createFields(d)).not.toHaveProperty('ends_at');
+		expect(createFields({ ...d, endTime: '21:00' }).ends_at).toBe('2026-12-12T21:00:00+07:00');
+	});
+
+	it('rejects a malformed end', () => {
+		expect(draftValid({ ...draftFromEvent(event), endTime: '9pm' })).toBe(false);
+	});
+
+	it('patch: set, change and clear the end', () => {
+		expect(eventPatch(event, { ...draftFromEvent(event), endTime: '21:00' })).toEqual({
+			ends_at: '2026-12-12T21:00:00+07:00'
+		});
+		expect(eventPatch(withEnd, draftFromEvent(withEnd))).toEqual({});
+		expect(eventPatch(withEnd, { ...draftFromEvent(withEnd), endTime: '21:30' })).toEqual({
+			ends_at: '2026-12-12T21:30:00+07:00'
+		});
+		expect(eventPatch(withEnd, { ...draftFromEvent(withEnd), endTime: '' })).toEqual({
+			ends_at: null
+		});
+	});
+
+	it('patch: a moved day keeps the duration by saying nothing about the end', () => {
+		// The server shifts the end with the start when ends_at is omitted.
+		expect(eventPatch(withEnd, { ...draftFromEvent(withEnd), date: '2026-12-13' })).toEqual({
+			starts_at: '2026-12-13T19:00:00+07:00'
+		});
+	});
+
+	it('patch: a moved start time with the end left as shown sends that end', () => {
+		// The form still says 21:00, so the event must end at 21:00, not 21:30.
+		expect(eventPatch(withEnd, { ...draftFromEvent(withEnd), time: '19:30' })).toEqual({
+			starts_at: '2026-12-12T19:30:00+07:00',
+			ends_at: '2026-12-12T21:00:00+07:00'
 		});
 	});
 });

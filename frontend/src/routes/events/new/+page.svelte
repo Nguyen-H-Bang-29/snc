@@ -3,14 +3,14 @@
 	import { api, unwrap } from '#lib/api/client.js';
 	import EventForm from '#lib/components/EventForm.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { blankDraft, draftToFields, type EventDraft, type RepeatWeeks } from '#lib/eventForm.js';
+	import { blankDraft, createFields, type EventDraft, type RepeatWeeks } from '#lib/eventForm.js';
 	import { dayKey } from '#lib/format.js';
 
 	const initial = blankDraft(dayKey(new Date()));
 
 	async function create(draft: EventDraft, repeatWeeks: RepeatWeeks): Promise<void> {
 		const event = await unwrap(
-			api.POST('/events', { body: { ...draftToFields(draft), repeat_weeks: repeatWeeks } })
+			api.POST('/events', { body: { ...createFields(draft), repeat_weeks: repeatWeeks } })
 		);
 		await goto(`/events/${event.id}`, { replaceState: true });
 	}
