@@ -1,5 +1,6 @@
 import { api, section, unwrap, type Schemas } from '#lib/api/client.js';
 import { failLoad, fetchMe } from '#lib/auth.js';
+import { withoutCancelled } from '#lib/events.js';
 import type { PageLoad } from './$types';
 
 type EventSummary = Schemas['EventSummary'];
@@ -20,14 +21,14 @@ async function upcomingEvents(fetch: typeof globalThis.fetch): Promise<EventSumm
 		if (page.next_cursor === null) break;
 		cursor = page.next_cursor;
 	}
-	return items;
+	return withoutCancelled(items);
 }
 
 async function pastEvents(fetch: typeof globalThis.fetch): Promise<EventSummary[]> {
 	const page = await unwrap(
 		api.GET('/events', { params: { query: { scope: 'past', limit: RECENT_PAST } }, fetch })
 	);
-	return page.items;
+	return withoutCancelled(page.items);
 }
 
 export const load: PageLoad = async ({ fetch, url }) => {

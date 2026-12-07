@@ -15,6 +15,16 @@ export function groupByDay<E extends { starts_at: string }>(events: readonly E[]
 	return [...groups].map(([key, list]) => ({ key, events: list }));
 }
 
+/**
+ * Home shows no cancelled event (SPEC v0.19 B9). `listEvents` leaves them out from openapi 0.19;
+ * this keeps home right against an older server too.
+ */
+export function withoutCancelled<E extends { cancelled_at: string | null }>(
+	events: readonly E[]
+): E[] {
+	return events.filter((e) => e.cancelled_at === null);
+}
+
 /** "Vừa diễn ra" on home: started within this window (games are billed the same night). */
 const RECENT_WINDOW_MS = 24 * 3600 * 1000;
 /** Home is a glance, not a history: older ones are on the events list. */

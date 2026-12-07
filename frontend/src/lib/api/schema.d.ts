@@ -495,7 +495,8 @@ export interface paths {
          * Upcoming or past events
          * @description upcoming = starts_at >= start of today in Asia/Ho_Chi_Minh (today's events stay listed all day),
          *     ordered by starts_at ascending;
-         *     past = the rest, ordered by starts_at descending. Cancelled events are included.
+         *     past = the rest, ordered by starts_at descending. Cancelled events are excluded from both
+         *     (SPEC v0.19 B9); getEvent still returns them, with cancelled_at set.
          */
         get: operations["listEvents"];
         put?: never;
@@ -542,7 +543,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel (stays visible, marked). Host only. Idempotent.
+         * Cancel (leaves listEvents; getEvent still returns it, marked). Host only. Idempotent.
          * @description With scope=following also cancels the later events of its series hosted by the caller.
          */
         post: operations["cancelEvent"];

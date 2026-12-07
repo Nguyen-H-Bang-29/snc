@@ -66,10 +66,11 @@ async function fakeEvents(page: Page) {
 		switch (k) {
 			case 'GET /api/me':
 				return route.fulfill({ json: me({ id: as.id, display_name: USERS[as.id] }) });
-			case 'GET /api/events':
-				return route.fulfill({
-					json: { items: [...events.values()].map(view), next_cursor: null }
-				});
+			case 'GET /api/events': {
+				// openapi 0.19: listEvents leaves cancelled events out; getEvent still returns them.
+				const listed = [...events.values()].filter((x) => x.cancelled_at === null);
+				return route.fulfill({ json: { items: listed.map(view), next_cursor: null } });
+			}
 			case 'POST /api/events': {
 				const id = `e${++seq}`;
 				const ev: Ev = {
@@ -231,6 +232,26 @@ test('host cancels after confirming; event stays visible, marked', async ({ page
 	await expect(page.getByText('Sự kiện đã bị huỷ.')).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Sửa sự kiện' })).toHaveCount(0);
 	expect(api.sent.some((c) => c.path === '/api/events/e1/cancel')).toBe(true);
+});
+
+test('a cancelled event is gone from home when the host goes back (SPEC v0.19 B9)', async ({
+	page
+}) => {
+	await fakeEvents(page);
+	await page.goto('/events/new');
+	await page.getByLabel('Tên').fill('Đá bóng');
+	await page.getByLabel('Địa điểm').fill('Sân A');
+	await page.getByRole('button', { name: 'Tạo sự kiện' }).click();
+	await page.getByRole('link', { name: 'Quay lại' }).click();
+	const upcoming = page.getByRole('region', { name: 'Sắp diễn ra' });
+	await upcoming.getByRole('link', { name: /Đá bóng/ }).click();
+	await page.getByRole('button', { name: 'Huỷ sự kiện…' }).click();
+	await page.getByRole('button', { name: 'Huỷ sự kiện', exact: true }).click();
+	await expect(page.locator('.banner')).toHaveText('Đã huỷ');
+	await page.goBack();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(upcoming.getByText('Chưa có sự kiện nào.')).toBeVisible();
+	await expect(page.getByText('Đá bóng')).toHaveCount(0);
 });
 
 test('share copies the roster text when there is no share sheet', async ({ page, context }) => {

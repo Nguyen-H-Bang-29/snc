@@ -96,3 +96,33 @@ test('shows the inviter when lookup is available', async ({ page }) => {
 	await page.goto('/i/tok123');
 	await expect(page.getByText('Lan')).toBeVisible();
 });
+
+test('an existing member using an invite is just signed in, no welcome (SPEC v0.18 Groups)', async ({
+	page
+}) => {
+	// Their own group's account: the server signs them in and leaves the invite unredeemed.
+	let signedIn = false;
+	await stubApi(page, (req) => {
+		switch (key(req)) {
+			case 'POST /api/auth/otp/request':
+				return { status: 204 };
+			case 'POST /api/auth/otp/verify':
+				signedIn = true;
+				return { json: { me: me({ display_name: 'Hà' }), is_new: false } };
+			case 'GET /api/me':
+				return signedIn
+					? { json: me({ display_name: 'Hà' }) }
+					: {
+							status: 401,
+							json: { type: 'about:blank', title: 'x', status: 401, code: 'unauthenticated' }
+						};
+		}
+	});
+	await page.goto('/i/tok123');
+	await page.getByLabel('Email').fill('ha@example.com');
+	await page.getByRole('button', { name: 'Gửi mã qua email' }).click();
+	await page.getByLabel(/hoặc mã 6 số/).fill('123456');
+	await page.getByRole('button', { name: 'Tham gia' }).click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByText('Chào,')).toContainText('Hà');
+});

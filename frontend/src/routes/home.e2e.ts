@@ -62,12 +62,18 @@ async function stubApi(page: Page, authed = true): Promise<void> {
 				owed: []
 			},
 			'/api/events': {
-				items: [ev('A', 0.01), ev('B', 3, { cancelled_at: new Date(now).toISOString() })],
+				// C: a server older than openapi 0.19 still lists cancelled events; home drops them.
+				items: [
+					ev('A', 0.01),
+					ev('B', 3),
+					ev('C', 3, { cancelled_at: new Date(now).toISOString() })
+				],
 				next_cursor: null
 			}
 		};
 		if (path === '/api/events' && url.searchParams.get('scope') === 'past') {
 			const past = ['P1', 'P2', 'P3', 'P4'].map((id, i) => ev(id, -(i + 1) / 24));
+			past.unshift(ev('PX', -0.5 / 24, { cancelled_at: new Date(now).toISOString() }));
 			return route.fulfill({ json: { items: [...past, ev('Old', -2)], next_cursor: null } });
 		}
 		return route.fulfill({ json: bodies[path] ?? {} });
@@ -83,7 +89,17 @@ test('home shows debts with a pay action, the calendar and upcoming events', asy
 	await expect(page.getByRole('heading', { name: 'Bạn đang nợ' })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Trả' })).toHaveAttribute('href', '/bills/b1');
 	await expect(page.getByText('Cầu lông A')).toBeVisible();
-	await expect(page.getByText('Đã huỷ')).toBeVisible();
+});
+
+test('cancelled events appear nowhere on home (SPEC v0.19 B9)', async ({ page }) => {
+	await stubApi(page);
+	await page.goto('/');
+	await expect(page.getByText('Cầu lông B')).toBeVisible();
+	await expect(page.getByText('Cầu lông C')).toHaveCount(0);
+	await expect(page.getByText('Cầu lông PX')).toHaveCount(0);
+	await expect(page.getByText('Đã huỷ')).toHaveCount(0);
+	// Upcoming lists A and B only.
+	await expect(page.getByRole('region', { name: 'Sắp diễn ra' }).getByRole('link')).toHaveCount(2);
 });
 
 test('"Vừa diễn ra" lists the last few events of the past day', async ({ page }) => {

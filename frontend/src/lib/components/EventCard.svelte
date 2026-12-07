@@ -9,20 +9,17 @@
 
 	let { event }: Props = $props();
 
-	const cancelled = $derived(event.cancelled_at !== null);
 	const rsvp = $derived(event.my_rsvp?.status);
 </script>
 
-<a class="event" class:cancelled href="/events/{event.id}">
+<a class="event" href="/events/{event.id}">
 	<time datetime={event.starts_at}>{formatTime(event.starts_at)}</time>
 	<div class="body">
 		<span class="title">{event.title}</span>
 		<span class="meta">{event.activity} · {event.location}</span>
 	</div>
 	<div class="side">
-		{#if cancelled}
-			<span class="tag off">Đã huỷ</span>
-		{:else if rsvp === 'going'}
+		{#if rsvp === 'going'}
 			<span class="tag in">Đã tham gia</span>
 		{:else if rsvp === 'waitlist'}
 			<span class="tag wait">Chờ chỗ</span>
@@ -92,19 +89,5 @@
 	.wait {
 		background: var(--c-owe-soft);
 		color: var(--c-owe);
-	}
-	.off {
-		background: var(--c-line);
-		color: var(--c-ink-soft);
-	}
-	.cancelled {
-		border-left-color: var(--c-muted);
-	}
-	.cancelled .title {
-		text-decoration: line-through;
-		color: var(--c-ink-soft);
-	}
-	.cancelled time {
-		color: var(--c-muted);
 	}
 </style>
