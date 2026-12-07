@@ -36,6 +36,7 @@ uv run alembic check                  # models ↔ migrations drift
 - `ratelimit.py` in-process sliding window · `client_ip.py` client IP (`SNC_CLIENT_IP_HEADER`) and
   the `ip_budget` route dependency (SPEC v0.11 per-IP limit); tests get a fresh budget per client fixture
 - `events.py` gatherings + RSVPs; `first_fit` is the pure B4 waitlist rule (Hypothesis-tested);
+  `check_end` + `update` hold the SPEC v0.22 end-time rules (the duration is what is kept);
   every RSVP mutation locks the event row · `ics.py` RFC 5545 export · `balances.py` home C5
 - `bills.py` bill writes (create/replace/void/share status/payment); every mutation locks the bill
   row · `bill_views.py` wire views + C8 list (keyset on `bills.no`) · pure: `split.py`

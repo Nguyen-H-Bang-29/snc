@@ -87,6 +87,7 @@ def _event(**kw: object) -> Event:
         "location": "Sân\\Hoa Lư",
         "notes": "",
         "starts_at": datetime(2026, 12, 8, 12, 30, tzinfo=UTC),
+        "ends_at": None,
         "cancelled_at": None,
     }
     return cast("Event", SimpleNamespace(**(base | kw)))
@@ -111,6 +112,11 @@ def test_ics_has_required_properties_and_crlf() -> None:
     assert "DTEND" not in body
     assert "STATUS:CONFIRMED" in body
     assert "\n" not in body.replace("\r\n", "")  # no bare LF
+
+
+def test_ics_has_dtend_right_after_dtstart_when_the_event_ends() -> None:
+    body = _render(ends_at=datetime(2026, 12, 8, 14, 30, tzinfo=UTC))
+    assert "\r\nDTSTART:20261208T123000Z\r\nDTEND:20261208T143000Z\r\n" in body
 
 
 def test_ics_escapes_text() -> None:

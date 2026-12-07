@@ -24,11 +24,13 @@ class EventCreate(RequestModel):
     title: Title
     activity: Activity = DEFAULT_ACTIVITY
     starts_at: Timestamp
+    # Optional end (SPEC v0.22 §4 End time); the bounds are checked in snc.events.
+    ends_at: Timestamp | None = None
     location: Location
     capacity: Capacity | None = None
     notes: Notes = ""
-    # Extra weekly copies (+7 days, same local wall-clock time), created atomically with this
-    # event. Copies are independent: no series (SPEC B1).
+    # Extra weekly copies (+7 days, same local wall-clock time and duration), created atomically
+    # with this event, all in one new series (SPEC §4 Series).
     repeat_weeks: RepeatWeeks = 0
 
 
@@ -39,11 +41,13 @@ class RepeatRequest(RequestModel):
 
 
 class EventPatch(RequestModel):
-    """Partial update of one event. Non-nullable fields reject explicit null."""
+    """Partial update of one event. Non-nullable fields reject explicit null; ``ends_at: null``
+    clears the end, which differs from leaving it out (SPEC v0.22 §4 End time)."""
 
     title: Title | None = None
     activity: Activity | None = None
     starts_at: Timestamp | None = None
+    ends_at: Timestamp | None = None
     location: Location | None = None
     capacity: Capacity | None = None
     notes: Notes | None = None
@@ -52,7 +56,7 @@ class EventPatch(RequestModel):
     def _check(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("at least one field is required")
-        nullable = {"capacity"}
+        nullable = {"capacity", "ends_at"}
         for name in self.model_fields_set - nullable:
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
@@ -78,6 +82,7 @@ class EventSummary(ResponseModel):
     title: str
     activity: str
     starts_at: Timestamp
+    ends_at: Timestamp | None
     location: str
     capacity: int | None
     going_units: Annotated[int, Field(ge=0)]
