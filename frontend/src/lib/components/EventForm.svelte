@@ -133,6 +133,7 @@
 	textarea {
 		min-height: 52px;
 		width: 100%;
+		min-width: 0;
 		padding: var(--space-2) var(--space-3);
 		border: 2px solid var(--c-line);
 		border-radius: var(--radius-sm);
@@ -143,6 +144,11 @@
 	}
 	textarea {
 		resize: vertical;
+	}
+	/* --text-base (>= 16px, no iOS focus zoom) so "07:00 PM" and its picker icon fit half of 360 px. */
+	input[type='date'],
+	input[type='time'],
+	textarea {
 		font-size: var(--text-base);
 	}
 	textarea:focus {
@@ -154,7 +160,9 @@
 	}
 	.pair {
 		display: grid;
-		grid-template-columns: 1.3fr 1fr;
+		/* minmax(0, …): a native date/time input's intrinsic width (Chromium: ~220 px) must not
+		   widen the grid past a 360 px screen. */
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.col {
