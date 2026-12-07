@@ -17,6 +17,7 @@ const event = (over: Partial<Schemas['Event']> = {}): Schemas['Event'] => ({
 	title: 'Cầu lông tối T7',
 	activity: 'Cầu lông',
 	starts_at: '2026-12-12T12:00:00Z',
+	ends_at: null,
 	location: 'Sân Tao Đàn',
 	capacity: 4,
 	series_id: null,
@@ -47,6 +48,11 @@ describe('eventShareText', () => {
 				'Tham gia: https://snc.sarl/events/e1'
 			].join('\n')
 		);
+	});
+
+	it('shows the time as a range when the event has an end (B7)', () => {
+		const text = eventShareText(event({ ends_at: '2026-12-12T14:00:00Z' }), 'u');
+		expect(text.split('\n')[1]).toBe('Thứ Bảy, 12/12 lúc 19:00–21:00');
 	});
 
 	it('marks cancelled events and handles no capacity, no roster', () => {

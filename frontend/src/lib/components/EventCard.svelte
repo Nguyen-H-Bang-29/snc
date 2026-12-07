@@ -10,10 +10,15 @@
 	let { event }: Props = $props();
 
 	const rsvp = $derived(event.my_rsvp?.status);
+	/** Absent from a server older than openapi 0.22. */
+	const end = $derived((event as { ends_at?: string | null }).ends_at ?? null);
 </script>
 
 <a class="event" href="/events/{event.id}">
-	<time datetime={event.starts_at}>{formatTime(event.starts_at)}</time>
+	<!-- The end sits under the start: a full "19:00–21:00" at this size would squeeze the title at 360 px. -->
+	<time datetime={event.starts_at}>
+		{formatTime(event.starts_at)}{#if end !== null}<span class="end">–{formatTime(end)}</span>{/if}
+	</time>
 	<div class="body">
 		<span class="title">{event.title}</span>
 		<span class="meta">{event.activity} · {event.location}</span>
@@ -47,9 +52,17 @@
 		background: var(--c-court-soft);
 	}
 	time {
+		display: flex;
+		flex-direction: column;
 		font-weight: 800;
 		font-size: var(--text-lg);
+		line-height: 1.15;
 		color: var(--c-court);
+	}
+	.end {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--c-ink-soft);
 	}
 	.body {
 		display: flex;

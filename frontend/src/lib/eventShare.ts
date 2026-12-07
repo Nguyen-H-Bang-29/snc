@@ -1,5 +1,5 @@
 import type { Schemas } from './api/client.js';
-import { dayKey, formatDayKey, formatTime } from './format.js';
+import { dayKey, formatDayKey, formatTimeRange } from './format.js';
 
 type Event = Schemas['Event'];
 
@@ -11,7 +11,7 @@ export function openSpots(e: Pick<Event, 'capacity' | 'going_units'>): number | 
 }
 
 /**
- * B7: text for Zalo/Messenger with link, time, place, roster and open spots. Composed client-side
+ * B7: text for Zalo/Messenger with link, time (a range when there is an end), place, roster and open spots. Composed client-side
  * (SPEC §6: no endpoint). Plain text, one fact per line, so it survives any chat app.
  */
 export function eventShareText(e: Event, url: string): string {
@@ -20,7 +20,7 @@ export function eventShareText(e: Event, url: string): string {
 	const spots = openSpots(e);
 	const lines = [
 		e.cancelled_at === null ? e.title : `[ĐÃ HUỶ] ${e.title}`,
-		`${formatDayKey(dayKey(e.starts_at))} lúc ${formatTime(e.starts_at)}`,
+		`${formatDayKey(dayKey(e.starts_at))} lúc ${formatTimeRange(e.starts_at, e.ends_at)}`,
 		`Tại: ${e.location}`,
 		e.capacity === null
 			? `Đã có: ${e.going_units} người`

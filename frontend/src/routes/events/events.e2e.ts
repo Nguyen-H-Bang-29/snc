@@ -79,6 +79,7 @@ async function fakeEvents(page: Page) {
 					title: body?.title,
 					activity: body?.activity,
 					starts_at: new Date(String(body?.starts_at)).toISOString(),
+					ends_at: typeof body?.ends_at === 'string' ? new Date(body.ends_at).toISOString() : null,
 					location: body?.location,
 					capacity: (body?.capacity as number | null) ?? null,
 					notes: body?.notes ?? '',
@@ -293,6 +294,57 @@ test('"Tạo hoá đơn" shows for the host and for anyone going, not for the wa
 	await page.getByRole('button', { name: 'Vào danh sách chờ' }).click();
 	await expect(page.getByText(/Bạn đang chờ chỗ/)).toBeVisible();
 	await expect(bill).toHaveCount(0);
+});
+
+test('end time: optional on the form, shown as a range, cleared on edit (SPEC v0.22)', async ({
+	page,
+	context
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'share', { value: undefined });
+	});
+	const api = await fakeEvents(page);
+	await page.goto('/events/new');
+	await page.getByLabel('Tên').fill('Cầu lông');
+	await page.getByLabel('Ngày').fill('2026-12-12');
+	await page.getByLabel('Giờ', { exact: true }).fill('22:00');
+	const end = page.getByLabel('Kết thúc (nếu có)');
+	await expect(end).toHaveValue('');
+	await end.fill('00:30');
+	await expect(page.getByText('Kết thúc vào hôm sau.')).toBeVisible();
+	await end.fill('23:30');
+	await expect(page.getByText('Kết thúc vào hôm sau.')).toHaveCount(0);
+	await page.getByLabel('Địa điểm').fill('Sân A');
+	await page.getByRole('button', { name: 'Tạo sự kiện' }).click();
+	await expect(page).toHaveURL(/\/events\/e1$/);
+	expect(api.sent.find((c) => c.method === 'POST')?.body).toMatchObject({
+		starts_at: '2026-12-12T22:00:00+07:00',
+		ends_at: '2026-12-12T23:30:00+07:00'
+	});
+	await expect(page.locator('.when')).toContainText('Thứ Bảy, 12/12 · 22:00–23:30');
+	await page.getByRole('button', { name: 'Chia sẻ' }).click();
+	await expect(page.getByText('Đã sao chép, dán vào nhóm chat.')).toBeVisible();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+		'Thứ Bảy, 12/12 lúc 22:00–23:30'
+	);
+
+	// Home card shows the range too.
+	await page.getByRole('link', { name: 'Quay lại' }).click();
+	await expect(page.getByRole('link', { name: /Cầu lông/ }).locator('time')).toHaveText(
+		'22:00–23:30'
+	);
+
+	// Edit: the end is prefilled; clearing it sends ends_at: null and nothing else.
+	await page.goto('/events/e1/edit');
+	await expect(page.getByLabel('Kết thúc (nếu có)')).toHaveValue('23:30');
+	await page.getByRole('button', { name: 'Bỏ giờ kết thúc' }).click();
+	await expect(page.getByLabel('Kết thúc (nếu có)')).toHaveValue('');
+	await page.getByRole('button', { name: 'Lưu' }).click();
+	await expect(page).toHaveURL(/\/events\/e1$/);
+	expect(api.sent.find((c) => c.method === 'PATCH')?.body).toEqual({ ends_at: null });
+	await expect(page.locator('.when')).toContainText('Thứ Bảy, 12/12 · 22:00');
+	await expect(page.locator('.when')).not.toContainText('–');
 });
 
 test('share copies the roster text when there is no share sheet', async ({ page, context }) => {

@@ -4,6 +4,7 @@
 	import {
 		LIMITS,
 		draftValid,
+		endsNextDay,
 		parseCapacity,
 		type EventDraft,
 		type RepeatWeeks
@@ -86,16 +87,36 @@
 		bind:value={draft.location}
 	/>
 
-	<label for="ev-capacity">Số chỗ (người + khách, bỏ trống = không giới hạn)</label>
-	<input
-		id="ev-capacity"
-		type="text"
-		inputmode="numeric"
-		pattern="[0-9]*"
-		aria-invalid={capacityBad}
-		bind:value={draft.capacity}
-	/>
-	{#if capacityBad}<p class="hint bad">Từ 1 đến {LIMITS.capacity}.</p>{/if}
+	<!-- The two optional fields share a row, so the form still fits one phone screen (B1); a third
+	     native date/time input next to Ngày and Giờ would not fit 360 px (F12). -->
+	<div class="pair">
+		<div class="col">
+			<label for="ev-end">Kết thúc (nếu có)</label>
+			<input id="ev-end" type="time" step="300" bind:value={draft.endTime} />
+		</div>
+		<div class="col">
+			<label for="ev-capacity">Số chỗ (cả khách)</label>
+			<input
+				id="ev-capacity"
+				type="text"
+				inputmode="numeric"
+				pattern="[0-9]*"
+				placeholder="Không giới hạn"
+				aria-invalid={capacityBad}
+				bind:value={draft.capacity}
+			/>
+		</div>
+	</div>
+	{#if draft.endTime !== ''}
+		<p class="end-row">
+			<span>{endsNextDay(draft.time, draft.endTime) ? 'Kết thúc vào hôm sau.' : ''}</span>
+			<!-- A native time input has no reliable way to be emptied on every phone. -->
+			<button type="button" class="link" onclick={() => (draft = { ...draft, endTime: '' })}>
+				Bỏ giờ kết thúc
+			</button>
+		</p>
+	{/if}
+	{#if capacityBad}<p class="hint bad">Số chỗ từ 1 đến {LIMITS.capacity}.</p>{/if}
 
 	{#if withRepeat}
 		<Chips name="repeat" legend="Lặp lại hằng tuần" options={REPEATS} bind:value={repeat} />
@@ -183,6 +204,15 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+	}
+	.end-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin: calc(-1 * var(--space-2)) 0 0;
+		font-size: var(--text-sm);
+		color: var(--c-ink-soft);
 	}
 	.hint {
 		margin: var(--space-2) 0 0;

@@ -17,7 +17,7 @@ export interface paths {
          * Send a 6-digit login code by email
          * @description Always 204 if the request is well-formed and not rate-limited, so the response does not reveal
          *     whether the email exists. A code is sent only if the email belongs to an active user or
-         *     invite_token is a valid, unredeemed invite. The mail is sent after the response (SPEC §4
+         *     invite_token is an active invite. The mail is sent after the response (SPEC §4
          *     Delivery), so 204 does not mean it was delivered.
          */
         post: operations["requestOtp"];
@@ -39,7 +39,7 @@ export interface paths {
         /**
          * Exchange a login code for a session
          * @description On success sets the session cookie. If the email has no account and invite_token is valid,
-         *     creates the user under the inviter, redeems the invite, and returns is_new = true; the client
+         *     creates the user under the inviter (the invite stays usable by others) and returns is_new = true; the client
          *     then shows the confirm-display-name step (PATCH /me).
          */
         post: operations["verifyOtp"];
@@ -162,7 +162,7 @@ export interface paths {
         put?: never;
         /**
          * Create an account from an invite with email + password (no email round-trip)
-         * @description Creates the user under the inviter per placement, redeems the invite, sets the session cookie and
+         * @description Creates the user under the inviter per placement (the invite stays usable by others), sets the session cookie and
          *     returns is_new = true. The email stays unverified until the first OTP or Google login with it.
          */
         post: operations["passwordSignup"];
@@ -305,11 +305,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** My invites, newest first (redeemed ones show whom I invited) */
+        /** My invites, newest first, each with everyone who joined through it */
         get: operations["listInvites"];
         put?: never;
         /**
-         * Create a single-use invite link (expires in 7 days)
+         * Create an invite link, reusable until it expires (7 days) or is revoked
          * @description placement = peer puts the invitee under the caller's parent; root gets 422 for peer.
          */
         post: operations["createInvite"];
@@ -329,7 +329,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke a pending invite */
+        /** Revoke an invite (no further joins; members who joined with it are unaffected). Idempotent. */
         delete: operations["revokeInvite"];
         options?: never;
         head?: never;
@@ -345,7 +345,7 @@ export interface paths {
         };
         /**
          * Public check of an invite link before sign-in
-         * @description Unknown, expired, revoked and redeemed invites all return 404 invite_invalid.
+         * @description Unknown, expired and revoked invites, and those whose inviter was cut, all return 404 invite_invalid.
          */
         get: operations["lookupInvite"];
         put?: never;
@@ -529,6 +529,8 @@ export interface paths {
          * @description Raising or clearing capacity triggers waitlist promotion. Lowering it below the current going
          *     units does not demote anyone; it only blocks new joins until there is room. With
          *     scope=following, starts_at applies as a shift to every affected event; the response is this event.
+         *     ends_at (SPEC §4 End time): omitted while starts_at moves = the end moves by the same shift; null
+         *     clears it; with scope=following it applies to each affected event as this event's new duration.
          */
         patch: operations["updateEvent"];
         trace?: never;
@@ -582,7 +584,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** RFC 5545 calendar file for one event (DTSTART only, no DTEND) */
+        /** RFC 5545 calendar file for one event (DTSTART; DTEND when the event has ends_at) */
         get: operations["getEventIcs"];
         put?: never;
         post?: never;
@@ -814,7 +816,7 @@ export interface components {
             errors?: components["schemas"]["FieldError"][];
         };
         /** @enum {string} */
-        ProblemCode: "unauthenticated" | "forbidden" | "not_found" | "validation_failed" | "unsupported_media_type" | "payload_too_large" | "rate_limited" | "otp_invalid" | "invite_invalid" | "invite_redeemed" | "cannot_invite" | "cannot_cut_root" | "event_cancelled" | "guests_exceed_capacity" | "bill_locked" | "bill_voided" | "creditor_share_immutable" | "creditor_no_payment" | "payment_method_in_use" | "not_share_party" | "internal_error" | "service_unavailable" | "email_unavailable" | "credentials_invalid" | "email_taken" | "reset_invalid" | "impersonation_forbidden" | "not_impersonating" | "qr_not_found";
+        ProblemCode: "unauthenticated" | "forbidden" | "not_found" | "validation_failed" | "unsupported_media_type" | "payload_too_large" | "rate_limited" | "otp_invalid" | "invite_invalid" | "cannot_invite" | "cannot_cut_root" | "event_cancelled" | "guests_exceed_capacity" | "bill_locked" | "bill_voided" | "creditor_share_immutable" | "creditor_no_payment" | "payment_method_in_use" | "not_share_party" | "internal_error" | "service_unavailable" | "email_unavailable" | "credentials_invalid" | "email_taken" | "reset_invalid" | "impersonation_forbidden" | "not_impersonating" | "qr_not_found";
         FieldError: {
             /** @description Path to the offending field, e.g. ["body", "participants", 2, "amount_vnd"]. */
             loc: (string | number)[];
@@ -956,13 +958,19 @@ export interface components {
         };
         Invite: {
             id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            status: "pending" | "redeemed" | "expired" | "revoked";
+            /**
+             * @description active = people can still join with it, however many already have.
+             * @enum {string}
+             */
+            status: "active" | "expired" | "revoked";
             placement: components["schemas"]["InvitePlacement"];
             created_at: components["schemas"]["Timestamp"];
             expires_at: components["schemas"]["Timestamp"];
-            redeemed_by: components["schemas"]["UserRef"] | null;
-            redeemed_at: components["schemas"]["Timestamp"] | null;
+            /** @description Everyone who joined through this invite, oldest first (SPEC §4 Invites). */
+            joined: {
+                user: components["schemas"]["UserRef"];
+                joined_at: components["schemas"]["Timestamp"];
+            }[];
         };
         InviteCreated: {
             invite: components["schemas"]["Invite"];
@@ -976,6 +984,11 @@ export interface components {
             /** @default Cầu lông */
             activity?: string;
             starts_at?: components["schemas"]["Timestamp"];
+            /**
+             * @description Optional end (SPEC §4 End time); null or omitted on create = open-ended. 422 unless
+             *     starts_at < ends_at <= starts_at + 24 h on the resulting event.
+             */
+            ends_at?: components["schemas"]["Timestamp"] | null;
             location?: string;
             /** @description Max going units (members + guests); null = unlimited. */
             capacity?: number | null;
@@ -984,8 +997,8 @@ export interface components {
         };
         EventCreate: components["schemas"]["EventFields"] & {
             /**
-             * @description Also create this many weekly copies (+7 days each, same local wall-clock time, empty
-             *     rosters), atomically, all in one new series (SPEC §4 Series). The response and Location
+             * @description Also create this many weekly copies (+7 days each, same local wall-clock time and
+             *     duration, empty rosters), atomically, all in one new series (SPEC §4 Series). The response and Location
              *     are the first event.
              * @default 0
              * @enum {integer}
@@ -1020,6 +1033,8 @@ export interface components {
             title: string;
             activity: string;
             starts_at: components["schemas"]["Timestamp"];
+            /** @description End of the event, or null when it has none (SPEC §4 End time). */
+            ends_at: components["schemas"]["Timestamp"] | null;
             location: string;
             capacity: number | null;
             /** @description Weekly series this event belongs to (SPEC §4 Series); null for a one-off. */
@@ -1246,7 +1261,7 @@ export interface components {
             };
         };
         /**
-         * @description State conflict. code: cannot_cut_root | invite_redeemed | event_cancelled | guests_exceed_capacity |
+         * @description State conflict. code: cannot_cut_root | event_cancelled | guests_exceed_capacity |
          *     bill_locked | bill_voided | creditor_share_immutable | creditor_no_payment | payment_method_in_use |
          *     email_taken | not_impersonating.
          */
@@ -1580,7 +1595,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email already has an account (code: email_taken) or invite already used (code: invite_redeemed). */
+            /** @description Email already has an account (code: email_taken). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1880,7 +1895,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Revoked. */
+            /** @description Revoked */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1889,7 +1904,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
