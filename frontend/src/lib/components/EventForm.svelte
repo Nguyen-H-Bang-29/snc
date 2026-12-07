@@ -151,6 +151,20 @@
 	textarea {
 		font-size: var(--text-base);
 	}
+	/* iOS WebKit draws native date/time inputs as inline-flex controls sized by their value, which
+	   ignores width: 100% and centres the text (FINDINGS F12). Without the native appearance they
+	   size like any other input; min-height above keeps an empty one from collapsing. */
+	input[type='date'],
+	input[type='time'] {
+		display: block;
+		box-sizing: border-box;
+		max-width: 100%;
+		-webkit-appearance: none;
+		appearance: none;
+	}
+	input::-webkit-date-and-time-value {
+		text-align: start;
+	}
 	textarea:focus {
 		border-color: var(--c-court);
 		outline: none;

@@ -635,6 +635,8 @@ export interface paths {
         /**
          * Create a bill (standalone or from an event); the caller is the creditor
          * @description 409 creditor_no_payment if the caller has neither a bank account nor a pay-qr image.
+         *     remind=true emails each debtor once (SPEC v0.20 C6, §4 Bill reminder): best effort, in the
+         *     background, never on edit. The created log entry's payload.reminded is the number queued.
          */
         post: operations["createBill"];
         delete?: never;
@@ -1101,7 +1103,8 @@ export interface components {
             /** @description Set for share_paid / share_unpaid. */
             debtor: components["schemas"]["UserRef"] | null;
             /**
-             * @description created: { draft }; edited: { before, after } (BillDraft snapshots); voided: { reason };
+             * @description created: { draft, reminded } (reminded: integer, reminder emails queued, SPEC v0.20 C6);
+             *     edited: { before, after } (BillDraft snapshots); voided: { reason };
              *     share_paid / share_unpaid: {}.
              */
             payload: {
@@ -2403,7 +2406,10 @@ export interface operations {
     };
     createBill: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Email every participant with a share, other than the caller, about this bill. */
+                remind?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

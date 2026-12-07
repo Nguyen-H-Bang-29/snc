@@ -21,10 +21,12 @@
 		initial: BillFormState;
 		creditorId: string;
 		submitLabel: string;
-		onsubmit: (draft: Schemas['BillDraft']) => Promise<void>;
+		/** Create only (C6): offer the one-off reminder email. Nothing is sent on edit. */
+		withRemind?: boolean;
+		onsubmit: (draft: Schemas['BillDraft'], remind: boolean) => Promise<void>;
 	}
 
-	let { initial, creditorId, submitLabel, onsubmit }: Props = $props();
+	let { initial, creditorId, submitLabel, withRemind = false, onsubmit }: Props = $props();
 
 	const SPLITS = [
 		{ value: 'equal', label: 'Chia đều' },
@@ -36,6 +38,7 @@
 	// svelte-ignore state_referenced_locally
 	let form = $state<BillFormState>($state.snapshot(initial));
 	let filter = $state('');
+	let remind = $state(false);
 	let preview = $state<Schemas['SplitPreview'] | null>(null);
 	let busy = $state(false);
 	let message = $state<string | null>(null);
@@ -91,7 +94,7 @@
 		busy = true;
 		message = null;
 		try {
-			await onsubmit(draft);
+			await onsubmit(draft, withRemind && remind);
 		} catch (err: unknown) {
 			message = errorMessage(err);
 		} finally {
@@ -189,6 +192,17 @@
 		</ul>
 	</fieldset>
 
+	{#if withRemind}
+		<label class="who remind">
+			<input type="checkbox" aria-describedby="bill-remind-hint" bind:checked={remind} />
+			<span>Gửi email nhắc</span>
+		</label>
+		<p id="bill-remind-hint" class="hint">
+			Mỗi người nợ nhận một email với số tiền của họ và đường dẫn tới hoá đơn. Chỉ gửi một lần, lúc
+			tạo.
+		</p>
+	{/if}
+
 	<button type="submit" class="primary" disabled={busy || draft === null}>
 		{busy ? 'Đang lưu…' : submitLabel}
 	</button>
@@ -247,6 +261,10 @@
 		min-height: var(--tap);
 		min-width: 0;
 		cursor: pointer;
+	}
+	.remind {
+		flex: none;
+		font-weight: 600;
 	}
 	.who input {
 		width: 22px;

@@ -1,11 +1,10 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { api, unwrap, type Schemas } from '#lib/api/client.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import EditButton from '#lib/components/EditButton.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PayShare from '#lib/components/PayShare.svelte';
-	import { logText, logWhen, remindText, stateLabel } from '#lib/bills.js';
+	import { logText, logWhen, stateLabel } from '#lib/bills.js';
 	import { formatDateTime, formatVnd } from '#lib/format.js';
 	import type { PageProps } from './$types';
 
@@ -23,14 +22,12 @@
 
 	let busy = $state(false);
 	let message = $state<string | null>(null);
-	let notice = $state<string | null>(null);
 	let confirmVoid = $state(false);
 	let reason = $state('');
 
 	async function run(action: () => Promise<void>): Promise<void> {
 		busy = true;
 		message = null;
-		notice = null;
 		try {
 			await action();
 		} catch (e: unknown) {
@@ -59,26 +56,6 @@
 			);
 			confirmVoid = false;
 		});
-
-	/** C6: native share sheet when available, else clipboard. */
-	async function remind(): Promise<void> {
-		notice = null;
-		const text = remindText(bill, `${page.url.origin}/bills/${bill.id}`);
-		if (typeof navigator.share === 'function') {
-			try {
-				await navigator.share({ text });
-				return;
-			} catch (e: unknown) {
-				if (e instanceof DOMException && e.name === 'AbortError') return;
-			}
-		}
-		try {
-			await navigator.clipboard.writeText(text);
-			notice = 'Đã sao chép, dán vào nhóm chat.';
-		} catch {
-			notice = 'Không sao chép được.';
-		}
-	}
 </script>
 
 <svelte:head>
@@ -158,13 +135,6 @@
 			<p class="hint">Phần lẻ {formatVnd(bill.creditor_residue_vnd)} do người nhận chịu.</p>
 		{/if}
 	</section>
-
-	{#if isCreditor && bill.state === 'open'}
-		<button type="button" class="secondary" onclick={remind}>
-			Nhắc {unpaidCount} người chưa trả
-		</button>
-	{/if}
-	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 
 	<section class="card" aria-labelledby="log-h">
 		<h2 id="log-h">Lịch sử</h2>
@@ -342,11 +312,6 @@
 		color: var(--c-ink-soft);
 		font-variant-numeric: tabular-nums;
 		margin-right: var(--space-2);
-	}
-	.notice {
-		margin: 0;
-		color: var(--c-court);
-		font-weight: 600;
 	}
 	.confirm {
 		display: flex;
