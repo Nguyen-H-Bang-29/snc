@@ -257,6 +257,44 @@ test('a cancelled event is gone from home when the host goes back (SPEC v0.19 B9
 	await expect(page.getByText('Đá bóng')).toHaveCount(0);
 });
 
+test('"Tạo hoá đơn" shows for the host and for anyone going, not for the waitlist (SPEC v0.21 B10)', async ({
+	page
+}) => {
+	const api = await fakeEvents(page);
+	await page.goto('/events/new');
+	await page.getByLabel('Tên').fill('Cầu lông');
+	await page.getByLabel('Địa điểm').fill('Sân A');
+	await page.getByLabel(/Số chỗ/).fill('2');
+	await page.getByRole('button', { name: 'Tạo sự kiện' }).click();
+	const bill = page.getByRole('link', { name: 'Tạo hoá đơn' });
+	await expect(bill).toHaveAttribute('href', '/bills/new?event=e1'); // host, not joined
+
+	// Huy, not the host: nothing until he is going.
+	api.as.id = 'u2';
+	await page.reload();
+	await expect(page.getByRole('button', { name: 'Tham gia' })).toBeVisible();
+	await expect(bill).toHaveCount(0);
+	await page.getByRole('button', { name: 'Tham gia' }).click();
+	await expect(page.getByText('Bạn đã tham gia')).toBeVisible();
+	await expect(bill).toHaveAttribute('href', '/bills/new?event=e1');
+	// Edit and cancel stay host-only.
+	await expect(page.getByRole('link', { name: 'Sửa sự kiện' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Huỷ sự kiện…' })).toHaveCount(0);
+
+	// On the waitlist he did not play: no bill.
+	await page.getByRole('button', { name: 'Rời' }).click();
+	api.as.id = 'u1';
+	await page.reload();
+	await page.getByRole('button', { name: 'Tham gia' }).click();
+	await page.getByRole('button', { name: 'Thêm một khách' }).click();
+	await expect(page.getByText('còn 0 chỗ')).toBeVisible();
+	api.as.id = 'u2';
+	await page.reload();
+	await page.getByRole('button', { name: 'Vào danh sách chờ' }).click();
+	await expect(page.getByText(/Bạn đang chờ chỗ/)).toBeVisible();
+	await expect(bill).toHaveCount(0);
+});
+
 test('share copies the roster text when there is no share sheet', async ({ page, context }) => {
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await page.addInitScript(() => {
