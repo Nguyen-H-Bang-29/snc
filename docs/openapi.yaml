@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SNC API
-  version: 0.20.0
+  version: 0.21.0
   summary: Private gatherings + bill-splitting app for an invite-only circle.
   description: |
     Contract between the backend and frontend worktrees. Normative rules live in docs/SPEC.md;
@@ -1639,7 +1639,7 @@ components:
         non-creditor. The caller is always the creditor. equal ignores amount_vnd; exact requires
         amount_vnd on every participant with sum = total_vnd. Include the caller in participants for
         them to bear a share (SPEC §4).
-        event_id must refer to an existing event.
+        event_id must refer to an existing event; the caller need not be its host (SPEC v0.21 B10).
       required: [title, total_vnd, split, participants]
       properties:
         title: { type: string, minLength: 1, maxLength: 100 }

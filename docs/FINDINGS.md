@@ -14,6 +14,23 @@ Rules
 
 ## Open
 
+### F14 · frontend · any going attendee can create a bill from an event (SPEC v0.21 B10, openapi 0.21.0) (2026-12-07)
+- **From** main (asked by the user) · **Owner** frontend
+- **Contract** SPEC v0.21 B10; openapi 0.21.0 changes only the `BillDraft` description (no schema change, no
+  migration). Whoever creates the bill is the creditor; an event may have several bills.
+- **Expected**
+  - Regenerate `schema.d.ts` (doc comment only).
+  - `src/routes/events/[id]/+page.svelte:162`: show **Tạo hoá đơn** to the host **or** to a caller whose own RSVP
+    is `going` (not `waitlist`), instead of `isHost` only. Edit, cancel and the rest stay host-only.
+  - `billFromEvent` (`src/lib/bills.ts:149`) already takes the creator as `me`; fix its comment and the one at
+    `+page.svelte:163` ("the host is the creditor"). The creator is preselected iff they are going (§4 Money),
+    which for a non-host attendee is always.
+  - e2e: a going non-host sees the button and lands on the prefilled form with themselves as creditor; a
+    waitlisted or not-joined non-host does not see it.
+- **Backend** Nothing to change: `bills._check_refs` (`backend/src/snc/bills.py:76`) only requires the event to
+  be in the caller's group, so a non-host `event_id` already works. A test pinning that would be welcome.
+- **Meanwhile** a non-host can already do it by opening `/bills/new?event=<id>` by hand.
+
 ### F13 · backend + frontend · one-off bill reminder by email, Nhắc removed (SPEC v0.20 C6, openapi 0.20.0) (2026-12-07)
 - **From** main (asked by the user) · **Owner** backend (send), frontend (checkbox, cleanup)
 - **Contract** SPEC v0.20 §1 Notifications, C1, C6, §4 *Bill reminder*, §6, §8; openapi `createBill` gains the

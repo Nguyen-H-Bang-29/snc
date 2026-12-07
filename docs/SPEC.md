@@ -1,6 +1,8 @@
 # SNC — Master Spec
 
-Status: **draft v0.20** (2026-12-07: a bill can email its debtors once, when it is created (a checkbox on the
+Status: **draft v0.21** (2026-12-07: anyone going to an event, not only its host, can create a bill from it
+(B10); whoever creates it is the creditor;
+v0.20: a bill can email its debtors once, when it is created (a checkbox on the
 form, C6); the **Nhắc** share text is gone;
 v0.19: cancelled events leave home, its list and its calendar: `listEvents`
 no longer returns them; opened by link they still show, marked;
@@ -104,8 +106,9 @@ details, sign-out) live in **Me**.
 - **B9** Host edits or cancels an event. A cancelled event disappears from home (list, calendar dots, recent
   events) for everyone; opened by its link (shared, or from a bill) it still shows, marked **Đã huỷ**. In a series, Edit and Cancel
   first ask **Chỉ buổi này** (default) / **Buổi này và các buổi sau**. *+1 tap.*
-- **B10** Host taps **Create bill** on an event → bill form prefilled with going attendees and their guests;
-  the host is the creditor.
+- **B10** The host, or anyone going (not waitlisted), taps **Create bill** on an event → bill form prefilled with
+  going attendees and their guests; whoever creates the bill is the creditor (often the person who paid for the
+  court is not the host). An event may have several bills, e.g. court and drinks paid by different people.
 
 ### C. Bills
 - **C1** Member makes a bill for money owed to them (creator = creditor): title, total (VND), participants, split
