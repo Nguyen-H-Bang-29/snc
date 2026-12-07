@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     mail_from: str = Field(description="From header, e.g. 'SNC <no-reply@example.com>'.")
     smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     smtp_attempts: int = Field(default=2, ge=1, le=5)
+    reminder_daily_cap: int = Field(
+        default=50,
+        ge=0,
+        description=(
+            "Bill reminder emails per rolling 24 h for the whole deployment (SPEC v0.20 §4); "
+            "keeps the relay quota for login codes. 0 turns reminders off."
+        ),
+    )
     client_ip_header: Literal["", "fly-client-ip"] = Field(
         default="",
         description="Header holding the client IP (SPEC §4 Per-IP limit); empty = TCP peer.",

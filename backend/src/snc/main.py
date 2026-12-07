@@ -17,6 +17,7 @@ from snc.media import build_media, local_media_dir
 from snc.media_files import MediaFiles
 from snc.middleware import RequireJsonForMutations
 from snc.ratelimit import SlidingWindow
+from snc.reminders import DailyBudget
 from snc.routers import bills, events, identity
 from snc.settings import API_PREFIX, IP_LIMIT, IP_WINDOW_SECONDS, Settings, get_settings
 from snc.spa import SpaFiles
@@ -55,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.login_failures = password_auth.new_failure_limiter()
     app.state.ip_limiter = SlidingWindow(IP_LIMIT, timedelta(seconds=IP_WINDOW_SECONDS))
     app.state.media = build_media(cfg)
+    app.state.reminder_budget = DailyBudget(cfg.reminder_daily_cap)
     install_error_handlers(app)
     app.add_middleware(RequireJsonForMutations, prefix=API_PREFIX)
     for module in (identity, events, bills):

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from snc import banks, bill_views, isolation, pay_methods, split, vietqr
 from snc.errors import ApiError
 from snc.models import Bill, BillLog, BillShare, Event, User
+from snc.reminders import DailyBudget, Owed
 from snc.schemas.bills import BillDraft, BillVoid, ShareStatus
 from snc.tree import active_clause
 
@@ -102,7 +103,32 @@ def _write_shares(bill: Bill, plan: Plan, now: datetime) -> list[BillShare]:
     ]
 
 
-async def create(db: AsyncSession, caller: isolation.Caller, draft: BillDraft) -> Bill:
+@dataclass(frozen=True, slots=True)
+class Created:
+    bill: Bill
+    remind: tuple[Owed, ...]
+    """Debtors to email (SPEC v0.20 C6); empty unless asked for and within the daily cap."""
+
+
+def _to_remind(plan: Plan, reminders: DailyBudget | None, now: datetime) -> tuple[Owed, ...]:
+    """Every debtor with something to pay, or nobody if the whole bill does not fit the cap."""
+    if reminders is None:
+        return ()
+    owed = tuple(
+        Owed(c.user_id, c.amount_vnd) for c in plan.shares if not c.is_creditor and c.amount_vnd > 0
+    )
+    return owed if reminders.take(len(owed), now) else ()
+
+
+async def create(
+    db: AsyncSession,
+    caller: isolation.Caller,
+    draft: BillDraft,
+    *,
+    reminders: DailyBudget | None = None,
+) -> Created:
+    """C1. ``reminders`` is the deployment's budget when the creditor ticked the reminder box;
+    the caller sends the mails after COMMIT."""
     creditor_id = caller.user_id
     creditor = await pay_methods.lock_user(db, creditor_id)
     if not pay_methods.has_method(creditor):
@@ -118,11 +144,13 @@ async def create(db: AsyncSession, caller: isolation.Caller, draft: BillDraft) -
     )
     db.add(bill)
     await db.flush()
-    db.add_all(_write_shares(bill, plan, datetime.now(UTC)))
-    db.add(BillLog(bill_id=bill.id, actor_id=creditor_id, kind="created",
-                   payload={"draft": _snapshot(draft)}))  # fmt: skip
+    now = datetime.now(UTC)
+    remind = _to_remind(plan, reminders, now)
+    db.add_all(_write_shares(bill, plan, now))
+    payload = {"draft": _snapshot(draft), "reminded": len(remind)}
+    db.add(BillLog(bill_id=bill.id, actor_id=creditor_id, kind="created", payload=payload))
     await db.flush()
-    return bill
+    return Created(bill, remind)
 
 
 async def _own_open(db: AsyncSession, caller: isolation.Caller, bill_id: UUID) -> Bill:

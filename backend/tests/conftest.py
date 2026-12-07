@@ -24,6 +24,7 @@ from snc.db import get_session, make_engine
 from snc.main import create_app
 from snc.media import memory_media
 from snc.ratelimit import SlidingWindow
+from snc.reminders import DailyBudget
 from snc.settings import Settings
 from tests.fakes import RecordingPurger
 
@@ -94,6 +95,8 @@ def _fresh_limits(app: FastAPI) -> None:
     old: SlidingWindow = app.state.ip_limiter
     app.state.ip_limiter = SlidingWindow(old.limit, old.window)
     app.state.media = memory_media(purger=RecordingPurger())
+    budget: DailyBudget = app.state.reminder_budget
+    app.state.reminder_budget = DailyBudget(budget.cap)
 
 
 @pytest.fixture
